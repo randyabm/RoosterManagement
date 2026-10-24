@@ -4,6 +4,7 @@ import { diffDays, fmtDay, todayISO } from '../domain/dates';
 import { LEAVE_INFO, leaveBlocksShift, timeLabel } from '../domain/rules';
 import type { Leave, LeaveType } from '../domain/types';
 import { uid } from '../domain/uid';
+import { ImportExportButtons } from '../components/ImportWizard';
 import { Badge, Button, Empty, Field, Modal, PageHeader } from '../components/ui';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
@@ -22,6 +23,8 @@ export function LeaveView() {
         title="Leave & absences"
         subtitle="Annual, personal/carer's, compassionate, long service and other leave types. Respected when generating the roster and suggesting replacements."
         actions={
+          <>
+          <ImportExportButtons kind="leave" />
           <Button
             variant="primary"
             disabled={!data.employees.length}
@@ -29,6 +32,7 @@ export function LeaveView() {
           >
             <Plus size={15} /> Record leave
           </Button>
+          </>
         }
       />
       <label className="mb-3 flex items-center gap-2 text-sm text-slate-600">
@@ -59,6 +63,7 @@ export function LeaveView() {
                       <Badge color={LEAVE_INFO[l.type].paid ? 'blue' : 'slate'}>{LEAVE_INFO[l.type].short}</Badge>{' '}
                       <span className="text-xs text-slate-600">{LEAVE_INFO[l.type].label}</span>
                       {l.note && <div className="text-xs text-slate-400">{l.note}</div>}
+                      {l.externalId && <div className="font-mono text-[11px] text-slate-400">#{l.externalId}</div>}
                     </td>
                     <td className="px-4 py-2.5 text-xs text-slate-600">
                       {fmtDay(l.start)}

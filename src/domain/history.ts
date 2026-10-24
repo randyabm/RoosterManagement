@@ -15,6 +15,7 @@ export const INCIDENT_LABEL: Record<IncidentType, string> = {
   shift_added: 'Shift added',
   shift_removed: 'Shift removed',
   roster: 'Roster',
+  import: 'Import',
   note: 'Note',
 };
 

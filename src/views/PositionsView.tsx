@@ -4,6 +4,7 @@ import { WEEKDAY_SHORT, fmtHours } from '../domain/dates';
 import { shiftHours } from '../domain/rules';
 import type { Position, PositionPriority, ShiftTemplate } from '../domain/types';
 import { uid } from '../domain/uid';
+import { ImportExportButtons } from '../components/ImportWizard';
 import { Badge, Button, Empty, Field, Modal, PageHeader, WeekdayPicker } from '../components/ui';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
@@ -22,9 +23,12 @@ export function PositionsView() {
         title="Positions & shifts"
         subtitle="Which positions exist, their shift times, the days they run and how many people are needed."
         actions={
+          <>
+          <ImportExportButtons kind="positions" />
           <Button variant="primary" onClick={() => setEditing({ id: uid('pos'), name: '', color: '#2563eb', priority: 2, active: true, shifts: [newTemplate()] })}>
             <Plus size={15} /> New position
           </Button>
+          </>
         }
       />
       {data.positions.length === 0 && <Empty>Create your workplace positions to be able to generate the roster.</Empty>}
@@ -150,6 +154,9 @@ function PositionForm({ initial, onClose }: { initial: Position; onClose: () => 
           <input type="color" value={p.color} onChange={(e) => setP({ ...p, color: e.target.value })} />
         </Field>
       </div>
+      <Field label="External ID" hint="ID of this position/area in other systems (optional)" className="mt-3">
+        <input value={p.externalId ?? ''} onChange={(e) => setP({ ...p, externalId: e.target.value.trim() || undefined })} placeholder="e.g. AREA-BAR" />
+      </Field>
       <label className="mt-3 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={p.active} onChange={(e) => setP({ ...p, active: e.target.checked })} /> Active
       </label>

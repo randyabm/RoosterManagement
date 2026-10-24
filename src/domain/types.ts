@@ -18,6 +18,8 @@ export interface DayAvailability {
 
 export interface Employee {
   id: string;
+  /** ID in the business's other systems (payroll, HR, rostering). Unique when set. */
+  externalId?: string;
   name: string;
   phone?: string;
   email?: string;
@@ -62,6 +64,8 @@ export type PositionPriority = 1 | 2 | 3;
 
 export interface Position {
   id: string;
+  /** ID of this position/area in other systems. Unique when set. */
+  externalId?: string;
   name: string;
   color: string;
   priority: PositionPriority;
@@ -95,6 +99,8 @@ export type LeaveType =
 
 export interface Leave {
   id: string;
+  /** ID of the leave request in the system it was imported from, so re-imports don't duplicate it. */
+  externalId?: string;
   employeeId: string;
   type: LeaveType;
   start: ISODate;
@@ -173,6 +179,7 @@ export type IncidentType =
   | 'shift_added'
   | 'shift_removed'
   | 'roster'
+  | 'import'
   | 'note';
 
 /** One entry of the log of everything that happened while a roster was running. */

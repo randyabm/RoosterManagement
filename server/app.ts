@@ -1,6 +1,6 @@
 import cookie from '@fastify/cookie';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
-import { DESTRUCTIVE_COMMANDS, applyCommand, type Command } from '../src/domain/commands';
+import { CommandError, DESTRUCTIVE_COMMANDS, applyCommand, type Command } from '../src/domain/commands';
 import { uid } from '../src/domain/uid';
 import { ROLES, canRun, createSession, hashPassword, userForToken, verifyPassword, type Role, type User } from './auth';
 import { tx, type Db } from './db';
@@ -191,7 +191,13 @@ export async function buildApp(opts: AppOptions) {
     const command = req.body?.command;
     if (!command || typeof command.type !== 'string') return reply.code(400).send({ error: 'Missing command' });
     if (!canRun(req.user!.role, command.type, DESTRUCTIVE_COMMANDS)) return reply.code(403).send({ error: `Your role (${req.user!.role}) can't do this` });
-    const out = await runCommand(command, req.user!);
+    let out;
+    try {
+      out = await runCommand(command, req.user!);
+    } catch (e) {
+      if (e instanceof CommandError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
     if (out.revision == null) {
       const c = await db.connect();
       try {

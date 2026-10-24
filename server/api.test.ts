@@ -93,6 +93,15 @@ describe.skipIf(!url)('API', () => {
     expect((await call('GET', '/api/state', 'viewer')).status).toBe(401);
   });
 
+  it('rejects duplicate External IDs with a readable error', async () => {
+    const state = (await call('GET', '/api/state', 'admin')).body.data;
+    const [a, b] = state.employees;
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...a, externalId: 'E-1' } })).status).toBe(200);
+    const r = await command('admin', { type: 'upsertEmployee', employee: { ...b, externalId: 'e-1' } });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/External ID "e-1" is used by more than one employee/);
+  });
+
   it('serialises concurrent commands', async () => {
     const before = (await call('GET', '/api/state', 'admin')).body;
     const n = before.data.incidents.length;

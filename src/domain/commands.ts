@@ -53,6 +53,9 @@ export type Command =
   | { type: 'applyMove'; vacantShiftId: string; moverId: string; fromShiftId: string; backfillId?: string; text: string }
   | { type: 'addNote'; date: ISODate; text: string; employeeId?: string }
   | { type: 'deleteIncident'; id: string }
+  | { type: 'importEmployees'; employees: Employee[]; newPositions: Position[]; fileName?: string }
+  | { type: 'importPositions'; positions: Position[]; fileName?: string }
+  | { type: 'importLeave'; leaves: Leave[]; release: boolean; fileName?: string }
   | { type: 'importData'; data: AppData }
   | { type: 'resetDemo' }
   | { type: 'clearAll' };
@@ -61,6 +64,25 @@ export type CommandType = Command['type'];
 
 /** Commands that replace or wipe the whole dataset. */
 export const DESTRUCTIVE_COMMANDS: CommandType[] = ['importData', 'resetDemo', 'clearAll'];
+
+/** A command that can't be applied because of the data (shown to the user, not a crash). */
+export class CommandError extends Error {}
+
+/** External IDs identify records in other systems, so they must be unique. */
+function assertUniqueExternalIds(list: { externalId?: string; name?: string; id: string }[], what: string) {
+  const seen = new Map<string, string>();
+  for (const x of list) {
+    if (!x.externalId) continue;
+    const k = x.externalId.trim().toLowerCase();
+    if (seen.has(k)) throw new CommandError(`External ID "${x.externalId}" is used by more than one ${what}${x.name ? ` (${seen.get(k)} and ${x.name})` : ''}`);
+    seen.set(k, x.name ?? x.id);
+  }
+}
+
+const mergeById = <T extends { id: string }>(list: T[], items: T[]) => {
+  const byId = new Map(items.map((x) => [x.id, x]));
+  return [...list.map((x) => byId.get(x.id) ?? x), ...items.filter((x) => !list.some((y) => y.id === x.id))];
+};
 
 export interface CommandContext {
   /** Name of who is running the command, stamped on incidents and published rosters. */
@@ -104,8 +126,11 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
   switch (cmd.type) {
     case 'setSettings':
       return done({ settings: { ...s.settings, ...cmd.patch } });
-    case 'upsertEmployee':
-      return done({ employees: upsert(s.employees, cmd.employee) });
+    case 'upsertEmployee': {
+      const employees = upsert(s.employees, cmd.employee);
+      assertUniqueExternalIds(employees, 'employee');
+      return done({ employees });
+    }
     case 'deleteEmployee':
       return done({
         employees: s.employees.filter((e) => e.id !== cmd.id),
@@ -113,8 +138,11 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
         leaves: s.leaves.filter((l) => l.employeeId !== cmd.id),
         shifts: s.shifts.map((x) => (x.employeeId === cmd.id ? { ...x, employeeId: null } : x)),
       });
-    case 'upsertPosition':
-      return done({ positions: upsert(s.positions, cmd.position) });
+    case 'upsertPosition': {
+      const positions = upsert(s.positions, cmd.position);
+      assertUniqueExternalIds(positions, 'position');
+      return done({ positions });
+    }
     case 'deletePosition':
       return done({
         positions: s.positions.filter((p) => p.id !== cmd.id),
@@ -285,6 +313,55 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
       return done({ incidents: [...s.incidents, incident({ date: cmd.date, type: 'note', employeeId: cmd.employeeId, summary: cmd.text })] });
     case 'deleteIncident':
       return done({ incidents: s.incidents.filter((i) => i.id !== cmd.id) });
+
+    case 'importEmployees': {
+      const positions = mergeById(s.positions, cmd.newPositions);
+      const ids = new Set(positions.map((p) => p.id));
+      const employees = mergeById(s.employees, cmd.employees.map((e) => ({ ...e, skills: e.skills.filter((k) => ids.has(k)) })));
+      assertUniqueExternalIds(employees, 'employee');
+      const added = cmd.employees.filter((e) => !s.employees.some((x) => x.id === e.id)).length;
+      const log = incident({
+        date: now.slice(0, 10),
+        type: 'import',
+        summary: `Imported employees: ${added} new, ${cmd.employees.length - added} updated${cmd.newPositions.length ? `, ${cmd.newPositions.length} new positions` : ''}${cmd.fileName ? ` — ${cmd.fileName}` : ''}`,
+      });
+      return done({ employees, positions, incidents: [...s.incidents, log] }, { added, updated: cmd.employees.length - added });
+    }
+    case 'importPositions': {
+      const positions = mergeById(s.positions, cmd.positions);
+      assertUniqueExternalIds(positions, 'position');
+      const added = cmd.positions.filter((p) => !s.positions.some((x) => x.id === p.id)).length;
+      const log = incident({
+        date: now.slice(0, 10),
+        type: 'import',
+        summary: `Imported positions: ${added} new, ${cmd.positions.length - added} updated${cmd.fileName ? ` — ${cmd.fileName}` : ''}`,
+      });
+      return done({ positions, incidents: [...s.incidents, log] }, { added, updated: cmd.positions.length - added });
+    }
+    case 'importLeave': {
+      const known = new Set(s.employees.map((e) => e.id));
+      const unknown = cmd.leaves.find((l) => !known.has(l.employeeId));
+      if (unknown) throw new CommandError(`Leave for an unknown employee (${unknown.employeeId})`);
+      const leaves = mergeById(s.leaves, cmd.leaves);
+      assertUniqueExternalIds(leaves, 'leave request');
+      let shifts = s.shifts;
+      let released = 0;
+      if (cmd.release) {
+        shifts = s.shifts.map((x) => {
+          const l = cmd.leaves.find((lv) => lv.employeeId === x.employeeId && leaveBlocksShift(lv, x));
+          if (!l) return x;
+          released++;
+          return { ...x, employeeId: null, locked: false, vacatedBy: { employeeId: l.employeeId, reason: l.type, at: now } };
+        });
+      }
+      const added = cmd.leaves.filter((l) => !s.leaves.some((x) => x.id === l.id)).length;
+      const log = incident({
+        date: now.slice(0, 10),
+        type: 'import',
+        summary: `Imported leave: ${added} new, ${cmd.leaves.length - added} updated${released ? `, ${released} rostered shifts released` : ''}${cmd.fileName ? ` — ${cmd.fileName}` : ''}`,
+      });
+      return done({ leaves, shifts, incidents: [...s.incidents, log] }, { added, updated: cmd.leaves.length - added, released });
+    }
 
     case 'importData':
       return { data: withDefaults(cmd.data) };

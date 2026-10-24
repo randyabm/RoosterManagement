@@ -5,6 +5,7 @@ import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, weeklyMax, weeklyTarget } 
 import { PALETTE } from '../domain/seed';
 import type { ContractType, Employee } from '../domain/types';
 import { uid } from '../domain/uid';
+import { ImportExportButtons } from '../components/ImportWizard';
 import { LoadBar } from '../components/LoadBar';
 import { Badge, Button, ContractBadge, Empty, Field, Modal, PageHeader } from '../components/ui';
 import { useData, useIndex, weekLoad } from '../store/hooks';
@@ -43,9 +44,12 @@ export function EmployeesView() {
         title="Employees"
         subtitle="Contract type, hour limits, trained positions and availability."
         actions={
-          <Button variant="primary" onClick={() => setEditing(blank(data.employees.length))}>
-            <Plus size={15} /> New employee
-          </Button>
+          <>
+            <ImportExportButtons kind="employees" />
+            <Button variant="primary" onClick={() => setEditing(blank(data.employees.length))}>
+              <Plus size={15} /> New employee
+            </Button>
+          </>
         }
       />
       <div className="mb-3 flex gap-1">
@@ -84,7 +88,10 @@ export function EmployeesView() {
                         <span className="h-3 w-3 rounded-full" style={{ background: e.color }} />
                         <div>
                           <div className="font-medium text-slate-900">{e.name}</div>
-                          <div className="text-xs text-slate-400">{e.phone}</div>
+                          <div className="text-xs text-slate-400">
+                            {e.externalId && <span className="mr-2 font-mono text-slate-500">#{e.externalId}</span>}
+                            {e.phone}
+                          </div>
                         </div>
                       </div>
                     </td>
@@ -189,6 +196,9 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
               <input type="color" value={e.color} onChange={(ev) => set({ color: ev.target.value })} />
             </Field>
           </div>
+          <Field label="External ID" hint="The ID this person has in your payroll/HR system — used to match imports and integrations">
+            <input value={e.externalId ?? ''} onChange={(ev) => set({ externalId: ev.target.value.trim() || undefined })} placeholder="e.g. E1001" />
+          </Field>
           <div className="grid grid-cols-2 gap-2">
             <Field label="Phone">
               <input value={e.phone ?? ''} onChange={(ev) => set({ phone: ev.target.value || undefined })} />
