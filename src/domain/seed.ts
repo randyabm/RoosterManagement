@@ -1,6 +1,6 @@
 import { mondayOf, periodStartFor, todayISO, addDays } from './dates';
 import { generateRoster } from './generator';
-import type { AppData, DayAvailability, Employee, Position, Weekday } from './types';
+import type { AppData, DayAvailability, Employee, Position, Settings, Weekday } from './types';
 
 const ALL: Weekday[] = [0, 1, 2, 3, 4, 5, 6];
 const allDays = (): DayAvailability[] => ALL.map(() => ({ available: true }));
@@ -75,6 +75,14 @@ function employees(): Employee[] {
   ].map((p, i) => e(p, i));
 }
 
+export function defaultContractRules(): Settings['contractRules'] {
+  return {
+    full_time: { ordinaryHoursWeek: 38, ordinaryFromContract: true, maxOvertimeWeek: 10 },
+    part_time: { ordinaryHoursWeek: 38, ordinaryFromContract: false, maxOvertimeWeek: 10 },
+    casual: { ordinaryHoursWeek: 38, ordinaryFromContract: false, maxOvertimeWeek: 10 },
+  };
+}
+
 export function emptyData(): AppData {
   return {
     settings: {
@@ -85,6 +93,8 @@ export function emptyData(): AppData {
       maxShiftsPerDay: 1,
       casualDefaultMaxWeek: 38,
       extraHoursBeforeCasuals: false,
+      maxConsecutiveDays: 6,
+      contractRules: defaultContractRules(),
     },
     employees: [],
     positions: [],

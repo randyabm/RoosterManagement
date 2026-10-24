@@ -188,6 +188,18 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
               </div>
             )}
 
+            {suggestions.overtime.length > 0 && (
+              <div>
+                <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-amber-700">With overtime ({suggestions.overtime.length})</div>
+                <p className="mb-2 text-xs text-slate-500">Only if the options above don't work — these hours are paid as overtime.</p>
+                <div className="space-y-2">
+                  {suggestions.overtime.slice(0, 6).map((c) => (
+                    <CandidateCard key={c.employee.id} c={c} hours={hours} onAssign={() => doAssign(c.employee.id)} />
+                  ))}
+                </div>
+              </div>
+            )}
+
             {suggestions.flexible.length > 0 && (
               <div>
                 <button className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-800" onClick={() => setShowFlexible((v) => !v)}>
@@ -259,7 +271,7 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
 
 function CandidateCard({ c, best, hours, onAssign }: { c: Candidate; best?: boolean; hours: number; onAssign: () => void }) {
   const flexible = c.blockers.length > 0;
-  const load = { worked: 0, scheduled: c.weekHours, target: c.target, max: c.max };
+  const load = { worked: 0, scheduled: c.weekHours, target: c.target, max: c.max, overtime: c.overtime };
   return (
     <div className={`rounded-lg border p-3 ${best ? 'border-emerald-300 bg-emerald-50/50' : 'border-slate-200'}`}>
       <div className="flex items-start gap-2">
@@ -269,7 +281,11 @@ function CandidateCard({ c, best, hours, onAssign }: { c: Candidate; best?: bool
             <span className="font-semibold text-slate-900">{c.employee.name}</span>
             <ContractBadge type={c.employee.contractType} />
             {best && <Badge color="green">Best option</Badge>}
-            {!flexible && <Badge color={c.category === 'needs_hours' ? 'blue' : c.category === 'casual' ? 'amber' : 'violet'}>{CATEGORY_LABEL[c.category]}</Badge>}
+            {!flexible && (
+              <Badge color={c.category === 'needs_hours' ? 'blue' : c.category === 'casual' ? 'amber' : c.category === 'overtime' ? 'red' : 'violet'}>
+                {c.category === 'overtime' ? `Overtime +${fmtHours(c.overtime)}` : CATEGORY_LABEL[c.category]}
+              </Badge>
+            )}
           </div>
           {c.employee.phone && (
             <a className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600" href={`tel:${c.employee.phone}`}>

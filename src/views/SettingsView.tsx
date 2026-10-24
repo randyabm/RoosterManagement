@@ -1,7 +1,8 @@
 import { Download, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useRef } from 'react';
 import { weekdayOf } from '../domain/dates';
-import type { AppData } from '../domain/types';
+import { CONTRACT_LABEL } from '../domain/rules';
+import type { AppData, ContractRule, ContractType } from '../domain/types';
 import { Button, Field, PageHeader } from '../components/ui';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
@@ -61,6 +62,9 @@ export function SettingsView() {
           <Field label="Default weekly maximum for casuals (hours)">
             <input type="number" min={0} value={s.casualDefaultMaxWeek} onChange={(e) => setSettings({ casualDefaultMaxWeek: Number(e.target.value) || 0 })} />
           </Field>
+          <Field label="Max consecutive working days" hint="0 = no limit. Checked across weeks and fortnights">
+            <input type="number" min={0} max={14} value={s.maxConsecutiveDays} onChange={(e) => setSettings({ maxConsecutiveDays: Number(e.target.value) || 0 })} />
+          </Field>
         </div>
         <label className="mt-4 flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5" checked={s.extraHoursBeforeCasuals} onChange={(e) => setSettings({ extraHoursBeforeCasuals: e.target.checked })} />
@@ -69,6 +73,62 @@ export function SettingsView() {
             <span className="block text-xs text-slate-500">Off: FT and PT get their contract hours, then casuals, and only if shifts are still uncovered are extra hours offered to FT/PT.</span>
           </span>
         </label>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="mb-1 text-sm font-semibold text-slate-900">Ordinary hours & overtime</h2>
+        <p className="mb-4 text-xs text-slate-500">
+          Hours up to the ordinary limit are normal time; anything above is overtime. Generated rosters never include overtime — it is only
+          offered when covering an absence, up to the weekly overtime limit. Each employee can override these values.
+        </p>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-slate-500">
+              <tr>
+                <th className="py-1 pr-3 font-semibold">Contract</th>
+                <th className="py-1 pr-3 font-semibold">Ordinary hours / week</th>
+                <th className="py-1 pr-3 font-semibold">Ordinary hours / day</th>
+                <th className="py-1 font-semibold">Max overtime / week</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(Object.keys(CONTRACT_LABEL) as ContractType[]).map((t) => {
+                const r = s.contractRules[t];
+                const upd = (patch: Partial<ContractRule>) => setSettings({ contractRules: { ...s.contractRules, [t]: { ...r, ...patch } } });
+                return (
+                  <tr key={t} className="border-t border-slate-100 align-top">
+                    <td className="py-2 pr-3 font-medium">{CONTRACT_LABEL[t]}</td>
+                    <td className="py-2 pr-3">
+                      {t !== 'casual' && (
+                        <label className="mb-1 flex items-center gap-1.5 text-xs text-slate-600">
+                          <input type="checkbox" checked={r.ordinaryFromContract} onChange={(e) => upd({ ordinaryFromContract: e.target.checked })} />
+                          Each person's contracted hours
+                        </label>
+                      )}
+                      {(t === 'casual' || !r.ordinaryFromContract) && (
+                        <input type="number" min={0} step={0.5} className="w-24" value={r.ordinaryHoursWeek} onChange={(e) => upd({ ordinaryHoursWeek: Number(e.target.value) || 0 })} />
+                      )}
+                    </td>
+                    <td className="py-2 pr-3">
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.5}
+                        className="w-24"
+                        placeholder="no limit"
+                        value={r.ordinaryHoursDay ?? ''}
+                        onChange={(e) => upd({ ordinaryHoursDay: e.target.value === '' ? undefined : Number(e.target.value) })}
+                      />
+                    </td>
+                    <td className="py-2">
+                      <input type="number" min={0} step={0.5} className="w-24" value={r.maxOvertimeWeek} onChange={(e) => upd({ maxOvertimeWeek: Number(e.target.value) || 0 })} />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">

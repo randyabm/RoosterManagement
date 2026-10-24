@@ -14,6 +14,7 @@ export interface Load {
   scheduled: number;
   target: number;
   max: number;
+  overtime: number;
 }
 
 /** Worked = shifts already finished; scheduled = shifts still to come in that week. */
@@ -29,7 +30,7 @@ export function weekLoad(data: AppData, idx: RosterIndex, emp: Employee, anyDate
     if (end <= nowMin) worked += shiftHours(s);
     else scheduled += shiftHours(s);
   }
-  return { worked, scheduled, target: weeklyTarget(data, emp, ws), max: weeklyMax(data, emp, ws) };
+  return { worked, scheduled, target: weeklyTarget(data, emp, ws), max: weeklyMax(data, emp, ws), overtime: idx.overtimeHours(emp.id, ws) };
 }
 
 export function useIndex(data: AppData): RosterIndex {

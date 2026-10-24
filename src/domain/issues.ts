@@ -1,8 +1,8 @@
-import { addDays, fmtDay, fmtHours, inRange, mondayOf } from './dates';
-import { LEAVE_INFO, RosterIndex, leaveBlocksShift, sortShifts, timeLabel, weeklyMax, weeklyTarget } from './rules';
+import { addDays, diffDays, fmtDay, fmtHours, inRange, mondayOf } from './dates';
+import { LEAVE_INFO, RosterIndex, maxConsecutiveDays, maxOvertimeWeek, leaveBlocksShift, sortShifts, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, ISODate } from './types';
 
-export type IssueKind = 'uncovered' | 'leave_conflict' | 'overlap' | 'over_max' | 'under_target' | 'skill' | 'rest';
+export type IssueKind = 'uncovered' | 'leave_conflict' | 'overlap' | 'over_max' | 'overtime' | 'streak' | 'under_target' | 'skill' | 'rest';
 
 export interface Issue {
   kind: IssueKind;
@@ -18,6 +18,8 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   leave_conflict: 'Leave conflict',
   overlap: 'Double booked',
   over_max: 'Over maximum',
+  overtime: 'Overtime',
+  streak: 'Too many days in a row',
   under_target: 'Under contract hours',
   skill: 'Not trained',
   rest: 'Short rest',
@@ -61,10 +63,39 @@ export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
       const hours = idx.hoursBetween(emp.id, ws, addDays(ws, 7));
       const max = weeklyMax(data, emp, ws);
       const target = weeklyTarget(data, emp, ws);
-      if (hours > max + 0.01)
+      // Hours above max that are already counted as overtime are reported as overtime instead.
+      if (hours - idx.overtimeHours(emp.id, ws) > max + 0.01)
         issues.push({ kind: 'over_max', severity: 'medium', text: `${emp.name}: ${fmtHours(hours)} / max ${fmtHours(max)} (week of ${fmtDay(ws)})`, employeeId: emp.id, date: ws });
       else if (emp.contractType !== 'casual' && target - hours >= 1)
         issues.push({ kind: 'under_target', severity: 'low', text: `${emp.name}: ${fmtHours(hours)} / contract ${fmtHours(target)} (week of ${fmtDay(ws)})`, employeeId: emp.id, date: ws });
+    }
+    for (let w = 0; w < data.settings.periodDays; w += 7) {
+      const ws = mondayOf(addDays(periodStart, w));
+      const ot = idx.overtimeHours(emp.id, ws);
+      if (ot > 0.01) {
+        const limit = maxOvertimeWeek(data, emp);
+        issues.push({
+          kind: 'overtime',
+          severity: ot > limit + 0.01 ? 'high' : 'medium',
+          text: `${emp.name}: ${fmtHours(ot)} overtime (week of ${fmtDay(ws)})${ot > limit + 0.01 ? ` — limit ${fmtHours(limit)}` : ''}`,
+          employeeId: emp.id,
+          date: ws,
+        });
+      }
+    }
+    const streak = maxConsecutiveDays(data, emp);
+    if (streak > 0) {
+      const days = [...new Set(idx.shiftsOf(emp.id).map((x) => x.date))].sort();
+      let runStart = 0;
+      for (let i = 1; i <= days.length; i++) {
+        if (i < days.length && diffDays(days[i], days[i - 1]) === 1) continue;
+        const len = i - runStart;
+        const first = days[runStart];
+        const last = days[i - 1];
+        if (len > streak && last >= periodStart && first <= periodEnd)
+          issues.push({ kind: 'streak', severity: 'high', text: `${emp.name}: ${len} days in a row (${fmtDay(first)} → ${fmtDay(last)}, max ${streak})`, employeeId: emp.id, date: first });
+        runStart = i;
+      }
     }
     if (emp.maxHoursFortnight != null) {
       const fort = idx.hoursBetween(emp.id, periodStart, addDays(periodEnd, 1));

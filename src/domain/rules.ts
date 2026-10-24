@@ -80,6 +80,28 @@ export function weeklyMax(data: AppData, emp: Employee, weekStart: ISODate): num
   return Math.max(0, max - paidLeaveHoursInWeek(data, emp, weekStart));
 }
 
+/** Weekly hours that are ordinary time; above this is overtime (net of paid leave). */
+export function ordinaryWeek(data: AppData, emp: Employee, weekStart: ISODate): number {
+  const rule = data.settings.contractRules[emp.contractType];
+  const base =
+    emp.ordinaryHoursWeek ??
+    (rule.ordinaryFromContract && emp.contractedHours > 0 ? emp.contractedHours : rule.ordinaryHoursWeek);
+  return Math.max(0, base - paidLeaveHoursInWeek(data, emp, weekStart));
+}
+
+export function ordinaryDay(data: AppData, emp: Employee): number | undefined {
+  return emp.ordinaryHoursDay ?? data.settings.contractRules[emp.contractType].ordinaryHoursDay;
+}
+
+export function maxOvertimeWeek(data: AppData, emp: Employee): number {
+  if (emp.allowOvertime === false) return 0;
+  return emp.maxOvertimeWeek ?? data.settings.contractRules[emp.contractType].maxOvertimeWeek;
+}
+
+export function maxConsecutiveDays(data: AppData, emp: Employee): number {
+  return emp.maxConsecutiveDays ?? data.settings.maxConsecutiveDays;
+}
+
 export type CapMode = 'target' | 'max' | 'none';
 
 export interface Evaluation {
@@ -89,6 +111,8 @@ export interface Evaluation {
   soft: string[];
   /** Allowed but worth knowing (e.g. additional hours above contract). */
   warnings: string[];
+  /** Overtime hours this assignment would add. */
+  overtime: number;
 }
 
 const EPS = 0.01;
@@ -152,8 +176,50 @@ export class RosterIndex {
     return this.hoursBetween(empId, ps, addDays(ps, periodDays), ignore);
   }
 
-  evaluate(emp: Employee, shift: Shift, cap: CapMode, ignore?: Set<string>): Evaluation {
-    const out: Evaluation = { hard: [], soft: [], warnings: [] };
+  /**
+   * Overtime in the week of `date`: the larger of weekly overtime (hours above ordinary hours)
+   * and daily overtime (hours above the daily limit), so the same hours are never counted twice.
+   */
+  overtimeHours(empId: string, date: ISODate, extra?: Shift, ignore?: Set<string>): number {
+    const emp = this.empById.get(empId);
+    if (!emp) return 0;
+    const ws = mondayOf(date);
+    const we = addDays(ws, 7);
+    const perDay = new Map<string, number>();
+    const add = (s: Shift) => perDay.set(s.date, (perDay.get(s.date) ?? 0) + shiftHours(s));
+    for (const s of this.shiftsOf(empId)) {
+      if (ignore?.has(s.id) || s.id === extra?.id) continue;
+      if (s.date >= ws && s.date < we) add(s);
+    }
+    if (extra) add(extra);
+    let week = 0;
+    let daily = 0;
+    const dayLimit = ordinaryDay(this.data, emp);
+    for (const h of perDay.values()) {
+      week += h;
+      if (dayLimit != null) daily += Math.max(0, h - dayLimit);
+    }
+    return Math.max(Math.max(0, week - ordinaryWeek(this.data, emp, ws)), daily);
+  }
+
+  /** Length of the run of consecutive working days that `date` would be part of. */
+  consecutiveDays(empId: string, date: ISODate, ignore?: Set<string>): number {
+    const days = new Set<string>();
+    for (const s of this.shiftsOf(empId)) if (!ignore?.has(s.id)) days.add(s.date);
+    days.add(date);
+    let run = 1;
+    for (let d = addDays(date, -1); days.has(d); d = addDays(d, -1)) run++;
+    for (let d = addDays(date, 1); days.has(d); d = addDays(d, 1)) run++;
+    return run;
+  }
+
+  /**
+   * Checks one employee against one shift. `allowOvertime` is only used when covering
+   * absences: overtime then becomes an option (up to the person's overtime limit)
+   * instead of a rule break. Roster generation never creates overtime.
+   */
+  evaluate(emp: Employee, shift: Shift, cap: CapMode, ignore?: Set<string>, allowOvertime = false): Evaluation {
+    const out: Evaluation = { hard: [], soft: [], warnings: [], overtime: 0 };
     const { settings } = this.data;
     if (!emp.active) out.hard.push('Employee is inactive');
     if (!emp.skills.includes(shift.positionId)) out.hard.push('Not trained for this position');
@@ -194,12 +260,30 @@ export class RosterIndex {
     if (!daysInWeek.has(shift.date) && daysInWeek.size + 1 > emp.maxDaysWeek)
       out.soft.push(`Would exceed ${emp.maxDaysWeek} days this week`);
 
+    const streakLimit = maxConsecutiveDays(this.data, emp);
+    if (streakLimit > 0) {
+      const run = this.consecutiveDays(emp.id, shift.date, withId(ignore, shift.id));
+      if (run > streakLimit) out.soft.push(`Would work ${run} days in a row (max ${streakLimit})`);
+    }
+
     const h = shiftHours(shift);
     const week = this.weekHours(emp.id, shift.date, withId(ignore, shift.id)) + h;
     const target = weeklyTarget(this.data, emp, ws);
     const max = weeklyMax(this.data, emp, ws);
+    const without = withId(ignore, shift.id);
+    const otBefore = this.overtimeHours(emp.id, shift.date, undefined, without);
+    const otAfter = this.overtimeHours(emp.id, shift.date, shift, without);
+    out.overtime = Math.max(0, otAfter - otBefore);
+    const otLimit = maxOvertimeWeek(this.data, emp);
     if (cap === 'target' && week > target + EPS) out.soft.push('Would exceed contracted hours');
-    if (cap !== 'none' && week > max + EPS) out.soft.push(`Would exceed weekly max (${max}h)`);
+    if (out.overtime > EPS && cap !== 'none') {
+      if (!allowOvertime) out.soft.push(`Would create overtime (+${round(out.overtime)}h)`);
+      else if (emp.allowOvertime === false) out.soft.push('Overtime not allowed for this person');
+      else if (otAfter > otLimit + EPS) out.soft.push(`Would exceed overtime limit (${otLimit}h/week)`);
+    }
+    const ceiling = allowOvertime ? Math.max(max, ordinaryWeek(this.data, emp, ws)) + otLimit : max;
+    if (cap !== 'none' && week > ceiling + EPS && !out.soft.some((m) => m.startsWith('Would exceed overtime limit')))
+      out.soft.push(`Would exceed weekly max (${ceiling}h)`);
     if (emp.maxHoursFortnight != null) {
       const fort = this.periodHours(emp.id, shift.date, withId(ignore, shift.id)) + h;
       if (fort > emp.maxHoursFortnight + EPS)
@@ -209,6 +293,10 @@ export class RosterIndex {
       out.warnings.push('Additional hours above contract');
     return out;
   }
+}
+
+function round(h: number): number {
+  return Math.round(h * 10) / 10;
 }
 
 function withId(set: Set<string> | undefined, id: string): Set<string> {

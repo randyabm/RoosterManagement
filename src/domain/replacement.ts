@@ -1,10 +1,10 @@
 import { absoluteSpan, fmtDay, fmtHours, mondayOf, todayISO } from './dates';
-import { RosterIndex, shiftHours, timeLabel, weeklyMax, weeklyTarget } from './rules';
+import { RosterIndex, maxOvertimeWeek, shiftHours, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, Employee, Shift } from './types';
 
 const EPS = 0.01;
 
-export type CandidateCategory = 'needs_hours' | 'casual' | 'extra_hours';
+export type CandidateCategory = 'needs_hours' | 'casual' | 'extra_hours' | 'overtime';
 
 export interface RebalanceHint {
   shift: Shift;
@@ -20,6 +20,8 @@ export interface Candidate {
   target: number;
   max: number;
   category: CandidateCategory;
+  /** Overtime hours this assignment would add. */
+  overtime: number;
   reasons: string[];
   warnings: string[];
   /** Rules that would need to be bent (only for the "flexible" list). */
@@ -38,6 +40,8 @@ export interface MoveOption {
 export interface Suggestions {
   shift: Shift;
   direct: Candidate[];
+  /** Only possible with overtime — offered after every option without extra cost. */
+  overtime: Candidate[];
   moves: MoveOption[];
   flexible: Candidate[];
 }
@@ -46,6 +50,7 @@ export const CATEGORY_LABEL: Record<CandidateCategory, string> = {
   needs_hours: 'Short of contract hours',
   casual: 'Casual with capacity',
   extra_hours: 'Additional hours',
+  overtime: 'Overtime',
 };
 
 function rank(data: AppData, shifts: Shift[], target: Shift, exclude: Set<string>, withRebalance: boolean) {
@@ -53,26 +58,38 @@ function rank(data: AppData, shifts: Shift[], target: Shift, exclude: Set<string
   const posById = new Map(data.positions.map((p) => [p.id, p]));
   const direct: Candidate[] = [];
   const flexible: Candidate[] = [];
+  const overtime: Candidate[] = [];
   const h = shiftHours(target);
   const ws = mondayOf(target.date);
 
   for (const emp of data.employees) {
     if (exclude.has(emp.id)) continue;
-    const ev = idx.evaluate(emp, target, 'max');
+    const ev = idx.evaluate(emp, target, 'max', undefined, true);
     if (ev.hard.length) continue;
     const weekHours = idx.weekHours(emp.id, target.date);
     const after = weekHours + h;
     const tgt = weeklyTarget(data, emp, ws);
     const max = weeklyMax(data, emp, ws);
     const category: CandidateCategory =
-      emp.contractType === 'casual' ? 'casual' : after <= tgt + EPS ? 'needs_hours' : 'extra_hours';
+      ev.overtime > EPS
+        ? 'overtime'
+        : emp.contractType === 'casual'
+          ? 'casual'
+          : after <= tgt + EPS
+            ? 'needs_hours'
+            : 'extra_hours';
 
-    let score = category === 'needs_hours' ? 100 : category === 'casual' ? 60 : 30;
+    let score = { needs_hours: 100, casual: 60, extra_hours: 30, overtime: 15 }[category];
     const reasons: string[] = [];
     if (category === 'needs_hours') reasons.push(`${fmtHours(tgt - weekHours)} short of contract this week`);
-    const remaining = Math.max(0, max - weekHours);
-    reasons.push(`${fmtHours(remaining)} available this week`);
-    score += max > 0 ? (remaining / max) * 10 : 0;
+    if (category === 'overtime') {
+      reasons.push(`+${fmtHours(ev.overtime)} overtime (limit ${fmtHours(maxOvertimeWeek(data, emp))}/week)`);
+      score -= ev.overtime;
+    } else {
+      const remaining = Math.max(0, max - weekHours);
+      reasons.push(`${fmtHours(remaining)} available this week`);
+      score += max > 0 ? (remaining / max) * 10 : 0;
+    }
     const workingToday = idx.shiftsOf(emp.id).some((s) => s.date === target.date);
     if (!workingToday) {
       reasons.push('Not working that day');
@@ -91,6 +108,7 @@ function rank(data: AppData, shifts: Shift[], target: Shift, exclude: Set<string
       target: tgt,
       max,
       category,
+      overtime: ev.overtime,
       reasons,
       warnings: ev.warnings,
       blockers: ev.soft,
@@ -99,19 +117,21 @@ function rank(data: AppData, shifts: Shift[], target: Shift, exclude: Set<string
     if (ev.soft.length) {
       cand.score -= 50 + ev.soft.length * 10;
       flexible.push(cand);
-    } else direct.push(cand);
+    } else if (category === 'overtime') overtime.push(cand);
+    else direct.push(cand);
   }
 
   direct.sort((a, b) => b.score - a.score);
+  overtime.sort((a, b) => b.score - a.score);
   flexible.sort((a, b) => b.score - a.score);
 
   if (withRebalance) {
-    for (const c of direct.slice(0, 6)) {
+    for (const c of [...direct.slice(0, 6), ...overtime.slice(0, 4)]) {
       if (c.employee.contractType === 'casual' || c.after <= c.target + EPS) continue;
       c.rebalance = rebalanceHints(data, shifts, target, c.employee, exclude, posById);
     }
   }
-  return { direct, flexible };
+  return { direct, overtime, flexible };
 }
 
 /**
@@ -173,7 +193,7 @@ export function suggestReplacements(data: AppData, shiftId: string): Suggestions
   if (original.employeeId) exclude.add(original.employeeId);
   if (original.vacatedBy) exclude.add(original.vacatedBy.employeeId);
 
-  const { direct, flexible } = rank(data, shifts, target, exclude, true);
+  const { direct, overtime, flexible } = rank(data, shifts, target, exclude, true);
 
   // Moves: someone already rostered that day switches into the vacated position.
   const posById = new Map(data.positions.map((p) => [p.id, p]));
@@ -215,5 +235,5 @@ export function suggestReplacements(data: AppData, shiftId: string): Suggestions
   }
   moves.sort((a, b) => b.score - a.score);
 
-  return { shift: original, direct, flexible, moves: moves.slice(0, 5) };
+  return { shift: original, direct, overtime, flexible, moves: moves.slice(0, 5) };
 }

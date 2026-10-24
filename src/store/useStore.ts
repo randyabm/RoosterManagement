@@ -48,6 +48,19 @@ interface Actions {
 
 export type Store = AppData & Actions;
 
+function withDefaults(d: Partial<AppData>): AppData {
+  const base = emptyData();
+  return {
+    ...base,
+    ...d,
+    settings: {
+      ...base.settings,
+      ...d.settings,
+      contractRules: { ...base.settings.contractRules, ...d.settings?.contractRules },
+    },
+  };
+}
+
 const upsert = <T extends { id: string }>(list: T[], item: T) =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
 
@@ -152,9 +165,15 @@ export const useStore = create<Store>()(
 
       resetDemo: () => set(demoData()),
       clearAll: () => set(emptyData()),
-      importData: (d) => set({ ...emptyData(), ...d }),
+      importData: (d) => set(withDefaults(d)),
     }),
-    { name: 'roster-manager-v2', version: 1, partialize: (s) => dataOf(s) },
+    {
+      name: 'roster-manager-v2',
+      version: 1,
+      partialize: (s) => dataOf(s),
+      // Data saved by older versions lacks newer settings; fill them with defaults.
+      merge: (persisted, current) => ({ ...current, ...withDefaults(persisted as Partial<AppData>) }),
+    },
   ),
 );
 

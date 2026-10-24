@@ -105,3 +105,74 @@ describe('findIssues', () => {
     expect(shiftHours({ start: '22:00', end: '06:00', breakMinutes: 0 })).toBe(8);
   });
 });
+
+describe('overtime and consecutive days', () => {
+  it('never generates overtime', () => {
+    const { data, ps } = fresh();
+    const idx = new RosterIndex(data);
+    for (const e of data.employees) for (const w of [0, 7]) expect(idx.overtimeHours(e.id, addDays(ps, w))).toBe(0);
+  });
+
+  it('respects the max consecutive days, also across periods', () => {
+    const base = demoData();
+    base.settings.maxConsecutiveDays = 3;
+    let shifts = generateRoster({ ...base, shifts: [] }, '2026-10-19').shifts;
+    shifts = generateRoster({ ...base, shifts }, '2026-11-02').shifts;
+    const data = { ...base, shifts };
+    for (const e of data.employees) {
+      const days = [...new Set(shifts.filter((s) => s.employeeId === e.id).map((s) => s.date))].sort();
+      let run = 1;
+      for (let i = 1; i < days.length; i++) {
+        run = addDays(days[i - 1], 1) === days[i] ? run + 1 : 1;
+        expect(run).toBeLessThanOrEqual(3);
+      }
+    }
+    expect(findIssues(data, '2026-10-19').some((i) => i.kind === 'streak')).toBe(false);
+  });
+
+  it('counts daily overtime without double counting weekly overtime', () => {
+    const { data, ps } = fresh();
+    const emp = data.employees.find((e) => e.id === 'emp_sophie')!;
+    emp.ordinaryHoursDay = 7;
+    const idx = new RosterIndex(data);
+    // 5 × 7.5h = 37.5h: under 38h weekly, but 0.5h above the daily limit each day.
+    expect(idx.overtimeHours(emp.id, ps)).toBeCloseTo(2.5);
+  });
+
+  function extraSupervisorShift() {
+    const { data } = fresh();
+    // Only Sophie (FT, already at 37.5h that week) can do the new shift.
+    for (const e of data.employees) if (e.id !== 'emp_sophie') e.skills = e.skills.filter((s) => s !== 'pos_sup');
+    data.employees.find((e) => e.id === 'emp_sophie')!.maxDaysWeek = 6;
+    const shift = { id: 'extra', date: '2026-10-24', positionId: 'pos_sup', start: '06:00', end: '10:00', breakMinutes: 0, employeeId: null, source: 'manual' as const, locked: true };
+    data.shifts = data.shifts.filter((s) => !(s.employeeId === 'emp_sophie' && s.date === '2026-10-24'));
+    data.shifts.push(shift);
+    return data;
+  }
+
+  it('offers overtime only as a separate option when covering absences', () => {
+    const data = extraSupervisorShift();
+    const sug = suggestReplacements(data, 'extra')!;
+    expect(sug.direct.some((c) => c.employee.id === 'emp_sophie')).toBe(false);
+    const ot = sug.overtime.find((c) => c.employee.id === 'emp_sophie');
+    expect(ot?.overtime).toBeCloseTo(3.5);
+    // The generator would never accept it.
+    const idx = new RosterIndex(data);
+    expect(idx.evaluate(data.employees.find((e) => e.id === 'emp_sophie')!, data.shifts.find((s) => s.id === 'extra')!, 'max').soft.join()).toMatch(/overtime/);
+  });
+
+  it('does not offer overtime to people excluded from it or past their limit', () => {
+    const data = extraSupervisorShift();
+    const sophie = data.employees.find((e) => e.id === 'emp_sophie')!;
+    sophie.allowOvertime = false;
+    let sug = suggestReplacements(data, 'extra')!;
+    expect(sug.overtime).toHaveLength(0);
+    expect(sug.flexible.find((c) => c.employee.id === 'emp_sophie')?.blockers.join()).toMatch(/Overtime not allowed/);
+
+    sophie.allowOvertime = undefined;
+    sophie.maxOvertimeWeek = 2;
+    sug = suggestReplacements(data, 'extra')!;
+    expect(sug.overtime).toHaveLength(0);
+    expect(sug.flexible.find((c) => c.employee.id === 'emp_sophie')?.blockers.join()).toMatch(/overtime limit/);
+  });
+});

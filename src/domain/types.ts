@@ -31,6 +31,13 @@ export interface Employee {
   /** E.g. student visa: 48 hours per fortnight. */
   maxHoursFortnight?: number;
   maxDaysWeek: number;
+  /** Per-person exceptions to the contract-type rules (empty = use the contract rule). */
+  ordinaryHoursWeek?: number;
+  ordinaryHoursDay?: number;
+  maxOvertimeWeek?: number;
+  maxConsecutiveDays?: number;
+  /** false = never offer overtime to this person. */
+  allowOvertime?: boolean;
   /** Position ids the employee is trained for. The first one is their main position. */
   skills: string[];
   availability: DayAvailability[]; // length 7, index = Weekday
@@ -126,6 +133,18 @@ export interface Holiday {
   closed: boolean;
 }
 
+/** When hours stop being ordinary and become overtime, per contract type. */
+export interface ContractRule {
+  /** Ordinary hours per week; anything above is overtime. */
+  ordinaryHoursWeek: number;
+  /** Use each person's contracted hours as the ordinary limit instead (FT/PT). */
+  ordinaryFromContract: boolean;
+  /** Ordinary hours per day; above is overtime. Empty = no daily limit. */
+  ordinaryHoursDay?: number;
+  /** Most overtime that may be offered per week when covering absences. */
+  maxOvertimeWeek: number;
+}
+
 export interface Settings {
   businessName: string;
   /** Any Monday that starts a roster period. Periods repeat every `periodDays`. */
@@ -136,6 +155,9 @@ export interface Settings {
   casualDefaultMaxWeek: number;
   /** When true, FT/PT staff take extra hours (up to their max) before casuals are used. */
   extraHoursBeforeCasuals: boolean;
+  /** 0 = no limit. */
+  maxConsecutiveDays: number;
+  contractRules: Record<ContractType, ContractRule>;
 }
 
 export interface AppData {

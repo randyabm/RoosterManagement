@@ -1,7 +1,7 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { WEEKDAY_LONG, fmtHours, mondayOf, todayISO } from '../domain/dates';
-import { CONTRACT_LABEL, CONTRACT_RANK, weeklyMax, weeklyTarget } from '../domain/rules';
+import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, weeklyMax, weeklyTarget } from '../domain/rules';
 import { PALETTE } from '../domain/seed';
 import type { ContractType, Employee } from '../domain/types';
 import { uid } from '../domain/uid';
@@ -95,6 +95,9 @@ export function EmployeesView() {
                       {e.contractType !== 'casual' && <div>Contract {fmtHours(weeklyTarget({ ...data, leaves: [] }, e, ws))}</div>}
                       <div>Max {fmtHours(weeklyMax({ ...data, leaves: [] }, e, ws))}</div>
                       {e.maxHoursFortnight != null && <div className="text-amber-700">Max {e.maxHoursFortnight}h / fortnight</div>}
+                      <div className="text-slate-400">
+                        {e.allowOvertime === false ? 'No overtime' : `OT after ${fmtHours(ordinaryWeek({ ...data, leaves: [] }, e, ws))}`}
+                      </div>
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex flex-wrap gap-1">
@@ -133,6 +136,7 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
   const [e, setE] = useState<Employee>(initial);
   const exists = data.employees.some((x) => x.id === e.id);
   const set = (patch: Partial<Employee>) => setE((p) => ({ ...p, ...patch }));
+  const rule = data.settings.contractRules[e.contractType];
 
   const toggleSkill = (id: string) => set({ skills: e.skills.includes(id) ? e.skills.filter((s) => s !== id) : [...e.skills, id] });
   const makeMain = (id: string) => set({ skills: [id, ...e.skills.filter((s) => s !== id)] });
@@ -234,6 +238,32 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
               <input type="number" min={1} max={7} value={e.maxDaysWeek} onChange={(ev) => set({ maxDaysWeek: Number(ev.target.value) || 5 })} />
             </Field>
           </div>
+          <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Overtime & limits (exceptions)</h3>
+          <p className="text-[11px] text-slate-400">Leave empty to use the {CONTRACT_LABEL[e.contractType]} rule from Settings.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Ordinary hours / week" hint={`Rule: ${fmtHours(ordinaryWeek({ ...data, leaves: [] }, { ...e, ordinaryHoursWeek: undefined }, mondayOf(todayISO())))}`}>
+              <input type="number" min={0} step={0.5} value={e.ordinaryHoursWeek ?? ''} onChange={(ev) => set({ ordinaryHoursWeek: num(ev.target.value) })} />
+            </Field>
+            <Field label="Ordinary hours / day" hint={`Rule: ${rule.ordinaryHoursDay != null ? fmtHours(rule.ordinaryHoursDay) : 'no limit'}`}>
+              <input type="number" min={0} step={0.5} value={e.ordinaryHoursDay ?? ''} onChange={(ev) => set({ ordinaryHoursDay: num(ev.target.value) })} />
+            </Field>
+            <Field label="Max overtime / week" hint={`Rule: ${fmtHours(rule.maxOvertimeWeek)}`}>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                disabled={e.allowOvertime === false}
+                value={e.maxOvertimeWeek ?? ''}
+                onChange={(ev) => set({ maxOvertimeWeek: num(ev.target.value) })}
+              />
+            </Field>
+            <Field label="Max consecutive days" hint={`Rule: ${data.settings.maxConsecutiveDays || 'no limit'}`}>
+              <input type="number" min={0} max={14} value={e.maxConsecutiveDays ?? ''} onChange={(ev) => set({ maxConsecutiveDays: num(ev.target.value) })} />
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={e.allowOvertime !== false} onChange={(ev) => set({ allowOvertime: ev.target.checked ? undefined : false })} /> Can be offered overtime
+          </label>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={e.active} onChange={(ev) => set({ active: ev.target.checked })} /> Active
           </label>

@@ -9,11 +9,13 @@ export function LoadBar({ load, compact = false, dense = false, extra = 0 }: { l
   const total = load.worked + load.scheduled;
   const scale = Math.max(load.max, load.target, total + extra, 1);
   const pct = (h: number) => `${Math.min(100, (h / scale) * 100)}%`;
-  const over = total + extra > load.max + 0.01;
+  const ot = load.overtime ?? 0;
+  // Overtime is shown in amber, not as a rule break: it was approved when covering an absence.
+  const over = total + extra - ot > load.max + 0.01;
   const remaining = Math.max(0, load.max - total);
   const toTarget = load.target - total;
-  const tone = over ? 'bg-red-500' : total >= load.target && load.target > 0 ? 'bg-emerald-500' : 'bg-blue-500';
-  const toneLight = over ? 'bg-red-300' : total >= load.target && load.target > 0 ? 'bg-emerald-300' : 'bg-blue-300';
+  const tone = over ? 'bg-red-500' : ot > 0.01 ? 'bg-amber-500' : total >= load.target && load.target > 0 ? 'bg-emerald-500' : 'bg-blue-500';
+  const toneLight = over ? 'bg-red-300' : ot > 0.01 ? 'bg-amber-300' : total >= load.target && load.target > 0 ? 'bg-emerald-300' : 'bg-blue-300';
 
   return (
     <div className="w-full" title={`Worked ${fmtHours(load.worked)} · Rostered ${fmtHours(load.scheduled)} · Contract ${fmtHours(load.target)} · Max ${fmtHours(load.max)}`}>
@@ -29,7 +31,7 @@ export function LoadBar({ load, compact = false, dense = false, extra = 0 }: { l
             <b className="text-slate-700">{fmtHours(total)}</b> / {fmtHours(load.target > 0 ? load.target : load.max)}
           </span>
           <span className={over ? 'font-semibold text-red-600' : toTarget > 0.01 ? 'text-blue-600' : ''}>
-            {over ? `+${fmtHours(total + extra - load.max)}` : toTarget > 0.01 ? `−${fmtHours(toTarget)}` : `${fmtHours(remaining)} free`}
+            {ot > 0.01 ? <b className="text-amber-600">+{fmtHours(ot)} OT</b> : over ? `+${fmtHours(total + extra - load.max)}` : toTarget > 0.01 ? `−${fmtHours(toTarget)}` : `${fmtHours(remaining)} free`}
           </span>
         </div>
       )}
@@ -40,7 +42,7 @@ export function LoadBar({ load, compact = false, dense = false, extra = 0 }: { l
             {load.target > 0 ? ` / ${fmtHours(load.target)}` : ''} · max {fmtHours(load.max)}
           </span>
           <span className={over ? 'font-semibold text-red-600' : ''}>
-            {over ? `+${fmtHours(total + extra - load.max)} over max` : toTarget > 0.01 ? `${fmtHours(toTarget)} to contract` : `${fmtHours(remaining)} free`}
+            {ot > 0.01 ? <b className="text-amber-600">+{fmtHours(ot)} overtime</b> : over ? `+${fmtHours(total + extra - load.max)} over max` : toTarget > 0.01 ? `${fmtHours(toTarget)} to contract` : `${fmtHours(remaining)} free`}
           </span>
         </div>
       )}
