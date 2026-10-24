@@ -157,8 +157,6 @@ export interface Settings {
   extraHoursBeforeCasuals: boolean;
   /** 0 = no limit. */
   maxConsecutiveDays: number;
-  /** Name stamped on incidents and published rosters recorded from this browser. */
-  currentUser?: string;
   contractRules: Record<ContractType, ContractRule>;
 }
 

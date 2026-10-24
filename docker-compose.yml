@@ -1,0 +1,19 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: roster
+      POSTGRES_PASSWORD: roster
+      POSTGRES_DB: roster
+    ports:
+      - "5434:5432"
+    volumes:
+      - roster-db:/var/lib/postgresql/data
+      - ./server/init-test-db.sql:/docker-entrypoint-initdb.d/init-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U roster"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  roster-db:

@@ -8,7 +8,7 @@ import type { LeaveType } from '../domain/types';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { LoadBar } from './LoadBar';
-import { Badge, Button, ContractBadge, Drawer, Field } from './ui';
+import { Badge, Button, ContractBadge, Drawer, Field, LazyInput } from './ui';
 
 const SOURCE_LABEL = { recurring: 'Fixed shift', auto: 'Auto', manual: 'Manual', replacement: 'Replacement' };
 
@@ -385,7 +385,7 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
             </div>
           )}
           <Field label="Note" className="mt-2">
-            <input value={shift.note ?? ''} onChange={(e) => updateShift(shift.id, { note: e.target.value || undefined })} />
+            <LazyInput value={shift.note ?? ''} onCommit={(v) => updateShift(shift.id, { note: v || undefined })} />
           </Field>
           <Button
             variant="danger"

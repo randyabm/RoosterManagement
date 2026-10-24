@@ -1,8 +1,11 @@
-import { Briefcase, CalendarClock, CalendarRange, ClipboardList, History, Plane, Repeat, Settings as SettingsIcon, Users } from 'lucide-react';
-import { useMemo, type ComponentType } from 'react';
+import { Briefcase, CalendarClock, CalendarRange, ClipboardList, History, LogOut, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
+import { useEffect, useMemo, type ComponentType } from 'react';
 import { periodStartFor, todayISO } from './domain/dates';
 import { findIssues } from './domain/issues';
+import { useAuth, type User } from './store/auth';
 import { useData } from './store/hooks';
+import { subscribeToChanges, useStore } from './store/useStore';
+import { AuthScreen } from './views/AuthScreen';
 import { useUi, type View } from './store/ui';
 import { HistoryView } from './views/HistoryView';
 import { LogView } from './views/LogView';
@@ -25,6 +28,26 @@ const NAV: { id: View; label: string; icon: ComponentType<{ size?: number }> }[]
 ];
 
 export default function App() {
+  const status = useAuth((a) => a.status);
+  const user = useAuth((a) => a.user);
+  const loaded = useStore((s) => s.loaded);
+
+  useEffect(() => {
+    void useAuth.getState().check();
+  }, []);
+
+  useEffect(() => {
+    if (status !== 'ready' || !user) return;
+    void useStore.getState().load();
+    return subscribeToChanges(user.id);
+  }, [status, user]);
+
+  if (status !== 'ready' || !user) return <AuthScreen />;
+  if (!loaded) return <div className="flex h-full items-center justify-center text-sm text-slate-500">Loading roster…</div>;
+  return <Shell user={user} />;
+}
+
+function Shell({ user }: { user: User }) {
   const view = useUi((u) => u.view);
   const setView = useUi((u) => u.setView);
   const data = useData();
@@ -61,9 +84,23 @@ export default function App() {
             </button>
           ))}
         </div>
-        <div className="hidden px-4 py-3 text-[10px] text-slate-400 md:block">Data saved in this browser</div>
+        <div className="border-t border-slate-200 px-2 py-3">
+          <div className="hidden px-2 md:block">
+            <div className="truncate text-xs font-medium text-slate-800">{user.name}</div>
+            <div className="text-[10px] capitalize text-slate-400">{user.role}</div>
+          </div>
+          <button
+            onClick={() => void useAuth.getState().logout()}
+            className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            title="Sign out"
+          >
+            <LogOut size={15} /> <span className="hidden md:inline">Sign out</span>
+          </button>
+        </div>
       </nav>
       <main className="min-w-0 flex-1 p-4 md:p-6">
+        {user.role === 'viewer' && <p className="mb-4 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">You have read-only access.</p>}
+        <ErrorBanner />
         {view === 'roster' && <RosterView />}
         {view === 'log' && <LogView />}
         {view === 'history' && <HistoryView />}
@@ -73,6 +110,19 @@ export default function App() {
         {view === 'leave' && <LeaveView />}
         {view === 'settings' && <SettingsView />}
       </main>
+    </div>
+  );
+}
+
+function ErrorBanner() {
+  const error = useStore((s) => s.error);
+  if (!error) return null;
+  return (
+    <div className="mb-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+      <span className="flex-1">Couldn't save: {error}</span>
+      <button onClick={() => useStore.getState().clearError()} aria-label="Dismiss" className="rounded p-0.5 hover:bg-red-100">
+        <X size={14} />
+      </button>
     </div>
   );
 }

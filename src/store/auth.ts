@@ -1,0 +1,53 @@
+import { create } from 'zustand';
+import { api, setUnauthorizedHandler } from '../api';
+
+export type Role = 'admin' | 'manager' | 'viewer';
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  active: boolean;
+}
+
+interface Auth {
+  status: 'loading' | 'setup' | 'login' | 'ready' | 'offline';
+  user: User | null;
+  check(): Promise<void>;
+  login(email: string, password: string): Promise<void>;
+  setup(name: string, email: string, password: string, demo: boolean): Promise<void>;
+  logout(): Promise<void>;
+}
+
+export const useAuth = create<Auth>()((set) => ({
+  status: 'loading',
+  user: null,
+  check: async () => {
+    try {
+      const me = await api<{ user: User | null; needsSetup: boolean }>('/api/auth/me');
+      set({ user: me.user, status: me.user ? 'ready' : me.needsSetup ? 'setup' : 'login' });
+    } catch {
+      set({ status: 'offline' });
+    }
+  },
+  login: async (email, password) => {
+    const { user } = await api<{ user: User }>('/api/auth/login', { email, password });
+    set({ user, status: 'ready' });
+  },
+  setup: async (name, email, password, demo) => {
+    const { user } = await api<{ user: User }>('/api/auth/setup', { name, email, password, demo });
+    set({ user, status: 'ready' });
+  },
+  logout: async () => {
+    await api('/api/auth/logout', {});
+    set({ user: null, status: 'login' });
+  },
+}));
+
+setUnauthorizedHandler(() => useAuth.setState({ user: null, status: 'login' }));
+
+export const can = {
+  edit: (u: User | null) => u?.role === 'admin' || u?.role === 'manager',
+  admin: (u: User | null) => u?.role === 'admin',
+};

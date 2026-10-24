@@ -1,0 +1,296 @@
+import { diffDays, fmtDay } from './dates';
+import { generateRoster, type GenerationReport } from './generator';
+import { isPublished, periodEnd, versionsOf } from './history';
+import { LEAVE_INFO, leaveBlocksShift, timeLabel } from './rules';
+import { demoData, emptyData } from './seed';
+import type {
+  AppData,
+  Employee,
+  HHmm,
+  ISODate,
+  Incident,
+  Leave,
+  LeaveType,
+  Position,
+  RecurringAssignment,
+  Settings,
+  Shift,
+  ShiftSource,
+} from './types';
+import { uid } from './uid';
+
+export type TimeChange = 'late_start' | 'early_finish' | 'time_change';
+
+/**
+ * Every change to the data is a command. The browser sends commands to the server, which runs
+ * this same function inside a transaction — so the rules live in one place.
+ */
+export type Command =
+  | { type: 'setSettings'; patch: Partial<Settings> }
+  | { type: 'upsertEmployee'; employee: Employee }
+  | { type: 'deleteEmployee'; id: string }
+  | { type: 'upsertPosition'; position: Position }
+  | { type: 'deletePosition'; id: string }
+  | { type: 'upsertRecurring'; recurring: RecurringAssignment }
+  | { type: 'deleteRecurring'; id: string }
+  | { type: 'upsertLeave'; leave: Leave }
+  | { type: 'deleteLeave'; id: string }
+  /** Unassigns every shift that clashes with the leave so they show up as vacancies. */
+  | { type: 'releaseLeaveShifts'; leaveId: string }
+  | { type: 'setHolidays'; holidays: AppData['holidays'] }
+  | { type: 'generate'; periodStart: ISODate }
+  | { type: 'clearPeriod'; periodStart: ISODate; periodEnd: ISODate }
+  | { type: 'publish'; periodStart: ISODate; note?: string }
+  | { type: 'addShift'; shift: Omit<Shift, 'id'> }
+  /** Plain edit without logging (lock, note). */
+  | { type: 'updateShift'; id: string; patch: Partial<Pick<Shift, 'locked' | 'note'>> }
+  | { type: 'deleteShift'; id: string }
+  | { type: 'assign'; shiftId: string; employeeId: string | null; source?: ShiftSource }
+  | { type: 'setTemp'; shiftId: string; name: string }
+  | { type: 'reportAbsence'; shiftId: string; leaveType: LeaveType; note?: string; until?: ISODate }
+  | { type: 'changeTimes'; shiftId: string; times: { start: HHmm; end: HHmm; breakMinutes: number }; kind: TimeChange; note?: string; gap?: boolean }
+  | { type: 'reportNoShow'; shiftId: string; note?: string }
+  | { type: 'applyMove'; vacantShiftId: string; moverId: string; fromShiftId: string; backfillId?: string; text: string }
+  | { type: 'addNote'; date: ISODate; text: string; employeeId?: string }
+  | { type: 'deleteIncident'; id: string }
+  | { type: 'importData'; data: AppData }
+  | { type: 'resetDemo' }
+  | { type: 'clearAll' };
+
+export type CommandType = Command['type'];
+
+/** Commands that replace or wipe the whole dataset. */
+export const DESTRUCTIVE_COMMANDS: CommandType[] = ['importData', 'resetDemo', 'clearAll'];
+
+export interface CommandContext {
+  /** Name of who is running the command, stamped on incidents and published rosters. */
+  user?: string;
+  now?: string;
+}
+
+export interface CommandResult {
+  data: AppData;
+  /** Command-specific return value (e.g. the generation report, vacated shift ids). */
+  result?: unknown;
+}
+
+export function withDefaults(d: Partial<AppData>): AppData {
+  const base = emptyData();
+  return {
+    ...base,
+    ...d,
+    settings: {
+      ...base.settings,
+      ...d.settings,
+      contractRules: { ...base.settings.contractRules, ...d.settings?.contractRules },
+    },
+  };
+}
+
+const upsert = <T extends { id: string }>(list: T[], item: T) =>
+  list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
+
+const name = (s: AppData, id?: string | null) => s.employees.find((e) => e.id === id)?.name ?? '?';
+const where = (s: AppData, x: Shift) => `${s.positions.find((p) => p.id === x.positionId)?.name ?? '?'} ${fmtDay(x.date)} ${timeLabel(x)}`;
+
+export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {}): CommandResult {
+  const now = ctx.now ?? new Date().toISOString();
+  const incident = (i: Omit<Incident, 'id' | 'at' | 'recordedBy'>): Incident => ({ ...i, id: uid('inc'), at: now, recordedBy: ctx.user });
+  /** Log only once the period is published: before that, edits are just planning. */
+  const logIfPublished = (date: ISODate, i: Omit<Incident, 'id' | 'at' | 'recordedBy'>): Incident[] => (isPublished(s, date) ? [incident(i)] : []);
+  const shiftById = (id: string) => s.shifts.find((y) => y.id === id);
+  const done = (patch: Partial<AppData>, result?: unknown): CommandResult => ({ data: { ...s, ...patch }, result });
+
+  switch (cmd.type) {
+    case 'setSettings':
+      return done({ settings: { ...s.settings, ...cmd.patch } });
+    case 'upsertEmployee':
+      return done({ employees: upsert(s.employees, cmd.employee) });
+    case 'deleteEmployee':
+      return done({
+        employees: s.employees.filter((e) => e.id !== cmd.id),
+        recurring: s.recurring.filter((r) => r.employeeId !== cmd.id),
+        leaves: s.leaves.filter((l) => l.employeeId !== cmd.id),
+        shifts: s.shifts.map((x) => (x.employeeId === cmd.id ? { ...x, employeeId: null } : x)),
+      });
+    case 'upsertPosition':
+      return done({ positions: upsert(s.positions, cmd.position) });
+    case 'deletePosition':
+      return done({
+        positions: s.positions.filter((p) => p.id !== cmd.id),
+        recurring: s.recurring.filter((r) => r.positionId !== cmd.id),
+        shifts: s.shifts.filter((x) => x.positionId !== cmd.id),
+        employees: s.employees.map((e) => (e.skills.includes(cmd.id) ? { ...e, skills: e.skills.filter((k) => k !== cmd.id) } : e)),
+      });
+    case 'upsertRecurring':
+      return done({ recurring: upsert(s.recurring, cmd.recurring) });
+    case 'deleteRecurring':
+      return done({ recurring: s.recurring.filter((r) => r.id !== cmd.id) });
+    case 'upsertLeave':
+      return done({ leaves: upsert(s.leaves, cmd.leave) });
+    case 'deleteLeave':
+      return done({ leaves: s.leaves.filter((l) => l.id !== cmd.id) });
+    case 'releaseLeaveShifts': {
+      const l = s.leaves.find((x) => x.id === cmd.leaveId);
+      if (!l) return done({});
+      const released: string[] = [];
+      const shifts = s.shifts.map((x) => {
+        if (x.employeeId !== l.employeeId || !leaveBlocksShift(l, x)) return x;
+        released.push(x.id);
+        return { ...x, employeeId: null, locked: false, vacatedBy: { employeeId: l.employeeId, reason: l.type, at: now } };
+      });
+      const log = released.length
+        ? [incident({ date: l.start, type: 'absence', employeeId: l.employeeId, summary: `${name(s, l.employeeId)} — ${LEAVE_INFO[l.type].label}: ${released.length} shift${released.length === 1 ? '' : 's'} released to cover`, note: l.note })]
+        : [];
+      return done({ shifts, incidents: [...s.incidents, ...log] }, released);
+    }
+    case 'setHolidays':
+      return done({ holidays: cmd.holidays });
+
+    case 'generate': {
+      const { shifts, report } = generateRoster(s, cmd.periodStart);
+      const log = logIfPublished(cmd.periodStart, { date: cmd.periodStart, type: 'roster', summary: 'Roster regenerated after publishing' });
+      return done({ shifts, incidents: [...s.incidents, ...log] }, report satisfies GenerationReport);
+    }
+    case 'clearPeriod':
+      return done({ shifts: s.shifts.filter((x) => x.date < cmd.periodStart || x.date > cmd.periodEnd) });
+    case 'publish': {
+      const end = periodEnd(s, cmd.periodStart);
+      const version = (versionsOf(s, cmd.periodStart).at(-1)?.version ?? 0) + 1;
+      const snapshot = s.shifts.filter((x) => x.date >= cmd.periodStart && x.date <= end).map((x) => structuredClone(x));
+      return done({
+        versions: [...s.versions, { id: uid('ver'), periodStart: cmd.periodStart, version, publishedAt: now, publishedBy: ctx.user, note: cmd.note, shifts: snapshot }],
+        incidents: [...s.incidents, incident({ date: cmd.periodStart, type: 'roster', summary: `Roster published (version ${version})`, note: cmd.note })],
+      });
+    }
+    case 'addShift': {
+      const shift: Shift = { ...cmd.shift, id: uid('sh') };
+      const log = logIfPublished(shift.date, { date: shift.date, type: 'shift_added', shiftId: shift.id, summary: `Extra shift added: ${where(s, shift)}` });
+      return done({ shifts: [...s.shifts, shift], incidents: [...s.incidents, ...log] }, shift.id);
+    }
+    case 'updateShift':
+      return done({ shifts: s.shifts.map((x) => (x.id === cmd.id ? { ...x, ...cmd.patch } : x)) });
+    case 'deleteShift': {
+      const x = shiftById(cmd.id);
+      if (!x) return done({});
+      const log = logIfPublished(x.date, { date: x.date, type: 'shift_removed', shiftId: x.id, employeeId: x.employeeId ?? undefined, summary: `Shift removed: ${where(s, x)}` });
+      return done({ shifts: s.shifts.filter((y) => y.id !== cmd.id), incidents: [...s.incidents, ...log] });
+    }
+    case 'assign': {
+      const { shiftId, employeeId, source = 'manual' } = cmd;
+      const x = shiftById(shiftId);
+      if (!x || x.employeeId === employeeId) return done({});
+      const prev = x.employeeId;
+      const absent = x.vacatedBy?.employeeId;
+      const log = logIfPublished(
+        x.date,
+        !employeeId
+          ? { date: x.date, type: 'unassign', shiftId, employeeId: prev ?? undefined, summary: `${name(s, prev)} removed from ${where(s, x)}` }
+          : prev
+            ? { date: x.date, type: 'reassign', shiftId, employeeId, otherEmployeeId: prev, summary: `${where(s, x)}: ${name(s, prev)} → ${name(s, employeeId)}` }
+            : {
+                date: x.date,
+                type: 'cover',
+                shiftId,
+                employeeId,
+                otherEmployeeId: absent,
+                summary: `${name(s, employeeId)} covers ${where(s, x)}${absent ? ` (instead of ${name(s, absent)})` : ''}`,
+              },
+      );
+      return done({
+        shifts: s.shifts.map((y) => (y.id === shiftId ? { ...y, employeeId, tempWorker: undefined, source, locked: employeeId != null } : y)),
+        incidents: [...s.incidents, ...log],
+      });
+    }
+    case 'setTemp': {
+      const x = shiftById(cmd.shiftId);
+      if (!x) return done({});
+      const log = cmd.name
+        ? logIfPublished(x.date, { date: x.date, type: 'temp', shiftId: x.id, otherEmployeeId: x.vacatedBy?.employeeId, summary: `Temp ${cmd.name} covers ${where(s, x)}` })
+        : [];
+      return done({
+        shifts: s.shifts.map((y) => (y.id === cmd.shiftId ? { ...y, employeeId: null, tempWorker: cmd.name || undefined, locked: !!cmd.name, source: 'manual' } : y)),
+        incidents: [...s.incidents, ...log],
+      });
+    }
+    case 'reportAbsence': {
+      const shift = shiftById(cmd.shiftId);
+      if (!shift?.employeeId) return done({}, []);
+      const empId = shift.employeeId;
+      const end = cmd.until && cmd.until > shift.date ? cmd.until : shift.date;
+      const leave: Leave = { id: uid('lv'), employeeId: empId, type: cmd.leaveType, start: shift.date, end, note: cmd.note, createdAt: now };
+      const vacated: string[] = [];
+      const shifts = s.shifts.map((x) => {
+        if (x.employeeId !== empId || !leaveBlocksShift(leave, x)) return x;
+        vacated.push(x.id);
+        return { ...x, employeeId: null, locked: false, vacatedBy: { employeeId: empId, reason: cmd.leaveType, at: now } };
+      });
+      const days = diffDays(end, shift.date) + 1;
+      const range = days > 1 ? `${fmtDay(shift.date)} → ${fmtDay(end)} (${days} days)` : fmtDay(shift.date);
+      const log = incident({
+        date: shift.date,
+        type: 'absence',
+        employeeId: empId,
+        shiftId: shift.id,
+        summary: `${name(s, empId)} — ${LEAVE_INFO[cmd.leaveType].label}: ${range}. ${vacated.length} shift${vacated.length === 1 ? '' : 's'} left to cover`,
+        note: cmd.note,
+      });
+      return done({ leaves: [...s.leaves, leave], shifts, incidents: [...s.incidents, log] }, vacated);
+    }
+    case 'changeTimes': {
+      const { times, kind, gap } = cmd;
+      const x = shiftById(cmd.shiftId);
+      if (!x) return done({});
+      const extra: Shift[] = [];
+      if (gap && kind === 'late_start' && times.start !== x.start)
+        extra.push({ id: uid('sh'), date: x.date, positionId: x.positionId, start: x.start, end: times.start, breakMinutes: 0, employeeId: null, source: 'manual', locked: true, note: 'Gap from late start' });
+      if (gap && kind === 'early_finish' && times.end !== x.end)
+        extra.push({ id: uid('sh'), date: x.date, positionId: x.positionId, start: times.end, end: x.end, breakMinutes: 0, employeeId: null, source: 'manual', locked: true, note: 'Gap from early finish' });
+      const who = x.employeeId ? name(s, x.employeeId) : (x.tempWorker ?? 'Vacant shift');
+      const label = kind === 'late_start' ? `starts late at ${times.start}` : kind === 'early_finish' ? `leaves early at ${times.end}` : `times changed to ${times.start}–${times.end}`;
+      const entry = { date: x.date, type: kind, shiftId: x.id, employeeId: x.employeeId ?? undefined, summary: `${who} ${label} (${where(s, x)})${extra.length ? ' — gap left uncovered' : ''}`, note: cmd.note };
+      // Late starts and early finishes are always incidents; a plain time edit only once published.
+      const log = kind === 'time_change' ? logIfPublished(x.date, entry) : [incident(entry)];
+      return done({
+        shifts: [...s.shifts.map((y) => (y.id === x.id ? { ...y, ...times, locked: true } : y)), ...extra],
+        incidents: [...s.incidents, ...log],
+      });
+    }
+    case 'reportNoShow': {
+      const x = shiftById(cmd.shiftId);
+      if (!x?.employeeId) return done({});
+      const empId = x.employeeId;
+      return done({
+        shifts: s.shifts.map((y) => (y.id === x.id ? { ...y, employeeId: null, locked: false, vacatedBy: { employeeId: empId, reason: 'other', at: now } } : y)),
+        incidents: [...s.incidents, incident({ date: x.date, type: 'no_show', shiftId: x.id, employeeId: empId, summary: `${name(s, empId)} did not show up — ${where(s, x)}`, note: cmd.note })],
+      });
+    }
+    case 'applyMove': {
+      const x = shiftById(cmd.vacantShiftId);
+      if (!x) return done({});
+      const log = logIfPublished(x.date, { date: x.date, type: 'reassign', shiftId: x.id, employeeId: cmd.moverId, otherEmployeeId: x.vacatedBy?.employeeId, summary: cmd.text });
+      return done({
+        shifts: s.shifts.map((y) => {
+          if (y.id === cmd.vacantShiftId) return { ...y, employeeId: cmd.moverId, source: 'replacement', locked: true, tempWorker: undefined };
+          if (y.id === cmd.fromShiftId)
+            return cmd.backfillId
+              ? { ...y, employeeId: cmd.backfillId, source: 'replacement', locked: true }
+              : { ...y, employeeId: null, locked: false, vacatedBy: { employeeId: cmd.moverId, reason: 'other', at: now } };
+          return y;
+        }),
+        incidents: [...s.incidents, ...log],
+      });
+    }
+    case 'addNote':
+      return done({ incidents: [...s.incidents, incident({ date: cmd.date, type: 'note', employeeId: cmd.employeeId, summary: cmd.text })] });
+    case 'deleteIncident':
+      return done({ incidents: s.incidents.filter((i) => i.id !== cmd.id) });
+
+    case 'importData':
+      return { data: withDefaults(cmd.data) };
+    case 'resetDemo':
+      return { data: demoData() };
+    case 'clearAll':
+      return { data: emptyData() };
+  }
+}

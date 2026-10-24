@@ -71,7 +71,6 @@ export function LogView() {
           </>
         }
       />
-      <RecorderBanner />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <select value={period} onChange={(e) => setPeriod(e.target.value)}>
@@ -165,30 +164,6 @@ export function LogView() {
         />
       )}
       {openShift && <ShiftPanel key={openShift} shiftId={openShift} onClose={() => setOpenShift(null)} onOpenShift={setOpenShift} />}
-    </div>
-  );
-}
-
-/** Asks who is recording so every entry says who made it. */
-export function RecorderBanner() {
-  const user = useData().settings.currentUser;
-  const [draft, setDraft] = useState('');
-  if (user)
-    return (
-      <p className="mb-3 text-xs text-slate-500">
-        Recording as <b className="text-slate-700">{user}</b> ·{' '}
-        <button className="text-blue-600 hover:underline" onClick={() => useStore.getState().setSettings({ currentUser: undefined })}>
-          change
-        </button>
-      </p>
-    );
-  return (
-    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-      Who is recording? Your name is saved on every entry.
-      <input className="w-48" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Your name" />
-      <Button size="sm" disabled={!draft.trim()} onClick={() => useStore.getState().setSettings({ currentUser: draft.trim() })}>
-        Save
-      </Button>
     </div>
   );
 }

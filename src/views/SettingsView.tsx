@@ -3,15 +3,20 @@ import { useRef } from 'react';
 import { weekdayOf } from '../domain/dates';
 import { CONTRACT_LABEL } from '../domain/rules';
 import type { AppData, ContractRule, ContractType } from '../domain/types';
-import { Button, Field, PageHeader } from '../components/ui';
+import { Button, Field, LazyInput, PageHeader } from '../components/ui';
 import { useData } from '../store/hooks';
+import { can, useAuth } from '../store/auth';
 import { useStore } from '../store/useStore';
+import { AccountSection, UsersSection } from './UsersSection';
 
 export function SettingsView() {
   const data = useData();
   const { settings: s, holidays } = data;
   const { setSettings, setHolidays } = useStore.getState();
   const fileRef = useRef<HTMLInputElement>(null);
+  const user = useAuth((a) => a.user);
+  const isAdmin = can.admin(user);
+  const canEdit = can.edit(user);
 
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -26,7 +31,7 @@ export function SettingsView() {
     try {
       const parsed = JSON.parse(await file.text()) as AppData;
       if (!parsed.settings || !Array.isArray(parsed.employees)) throw new Error('Invalid format');
-      useStore.getState().importData(parsed);
+      await useStore.getState().importData(parsed);
       alert('Data imported.');
     } catch (e) {
       alert(`Could not import: ${(e as Error).message}`);
@@ -35,16 +40,18 @@ export function SettingsView() {
 
   return (
     <div className="max-w-3xl space-y-6">
-      <PageHeader title="Settings" subtitle="General roster rules and data." />
+      <PageHeader title="Settings" subtitle="General roster rules, users and data." />
+      <AccountSection />
+      {isAdmin && <UsersSection />}
+      {!isAdmin && <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">Only admins can change the roster rules below.</p>}
+
+      <fieldset disabled={!isAdmin} className="space-y-6">
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="mb-4 text-sm font-semibold text-slate-900">Roster</h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Business name">
-            <input value={s.businessName} onChange={(e) => setSettings({ businessName: e.target.value })} />
-          </Field>
-          <Field label="Your name" hint="Saved on incidents and published rosters recorded from this browser">
-            <input value={s.currentUser ?? ''} onChange={(e) => setSettings({ currentUser: e.target.value || undefined })} />
+            <LazyInput value={s.businessName} onCommit={(v) => setSettings({ businessName: v })} />
           </Field>
           <Field label="Period start (a Monday)" hint="Rosters are generated every 14 days from this date">
             <input
@@ -57,16 +64,16 @@ export function SettingsView() {
             />
           </Field>
           <Field label="Minimum rest between shifts (hours)">
-            <input type="number" min={0} value={s.minRestHours} onChange={(e) => setSettings({ minRestHours: Number(e.target.value) || 0 })} />
+            <LazyInput type="number" min={0} value={s.minRestHours} onCommit={(v) => setSettings({ minRestHours: Number(v) || 0 })} />
           </Field>
           <Field label="Max shifts per person per day">
-            <input type="number" min={1} value={s.maxShiftsPerDay} onChange={(e) => setSettings({ maxShiftsPerDay: Number(e.target.value) || 1 })} />
+            <LazyInput type="number" min={1} value={s.maxShiftsPerDay} onCommit={(v) => setSettings({ maxShiftsPerDay: Number(v) || 1 })} />
           </Field>
           <Field label="Default weekly maximum for casuals (hours)">
-            <input type="number" min={0} value={s.casualDefaultMaxWeek} onChange={(e) => setSettings({ casualDefaultMaxWeek: Number(e.target.value) || 0 })} />
+            <LazyInput type="number" min={0} value={s.casualDefaultMaxWeek} onCommit={(v) => setSettings({ casualDefaultMaxWeek: Number(v) || 0 })} />
           </Field>
           <Field label="Max consecutive working days" hint="0 = no limit. Checked across weeks and fortnights">
-            <input type="number" min={0} max={14} value={s.maxConsecutiveDays} onChange={(e) => setSettings({ maxConsecutiveDays: Number(e.target.value) || 0 })} />
+            <LazyInput type="number" min={0} max={14} value={s.maxConsecutiveDays} onCommit={(v) => setSettings({ maxConsecutiveDays: Number(v) || 0 })} />
           </Field>
         </div>
         <label className="mt-4 flex items-start gap-2 text-sm">
@@ -109,22 +116,22 @@ export function SettingsView() {
                         </label>
                       )}
                       {(t === 'casual' || !r.ordinaryFromContract) && (
-                        <input type="number" min={0} step={0.5} className="w-24" value={r.ordinaryHoursWeek} onChange={(e) => upd({ ordinaryHoursWeek: Number(e.target.value) || 0 })} />
+                        <LazyInput type="number" min={0} step={0.5} className="w-24" value={r.ordinaryHoursWeek} onCommit={(v) => upd({ ordinaryHoursWeek: Number(v) || 0 })} />
                       )}
                     </td>
                     <td className="py-2 pr-3">
-                      <input
+                      <LazyInput
                         type="number"
                         min={0}
                         step={0.5}
                         className="w-24"
                         placeholder="no limit"
                         value={r.ordinaryHoursDay ?? ''}
-                        onChange={(e) => upd({ ordinaryHoursDay: e.target.value === '' ? undefined : Number(e.target.value) })}
+                        onCommit={(v) => upd({ ordinaryHoursDay: v === '' ? undefined : Number(v) })}
                       />
                     </td>
                     <td className="py-2">
-                      <input type="number" min={0} step={0.5} className="w-24" value={r.maxOvertimeWeek} onChange={(e) => upd({ maxOvertimeWeek: Number(e.target.value) || 0 })} />
+                      <LazyInput type="number" min={0} step={0.5} className="w-24" value={r.maxOvertimeWeek} onCommit={(v) => upd({ maxOvertimeWeek: Number(v) || 0 })} />
                     </td>
                   </tr>
                 );
@@ -134,6 +141,9 @@ export function SettingsView() {
         </div>
       </section>
 
+      </fieldset>
+
+      <fieldset disabled={!canEdit}>
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-slate-900">Public holidays</h2>
@@ -147,7 +157,7 @@ export function SettingsView() {
             return (
               <div key={i} className="flex items-center gap-2">
                 <input type="date" value={h.date} onChange={(e) => upd({ date: e.target.value })} />
-                <input className="flex-1" value={h.name} onChange={(e) => upd({ name: e.target.value })} />
+                <LazyInput className="flex-1" value={h.name} onCommit={(v) => upd({ name: v })} />
                 <label className="flex items-center gap-1.5 text-xs text-slate-600">
                   <input type="checkbox" checked={h.closed} onChange={(e) => upd({ closed: e.target.checked })} /> Closed
                 </label>
@@ -161,20 +171,22 @@ export function SettingsView() {
         </div>
         <p className="mt-2 text-xs text-slate-500">Days marked as closed generate no shifts. Public holidays vary by state; add the ones for your state.</p>
       </section>
+      </fieldset>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="mb-1 text-sm font-semibold text-slate-900">Data</h2>
-        <p className="mb-4 text-xs text-slate-500">Data is stored in this browser. Export a backup to move it to another computer.</p>
+        <p className="mb-4 text-xs text-slate-500">Data is stored on the server and shared by every user. Export a backup any time; only admins can import or clear data.</p>
         <div className="flex flex-wrap gap-2">
           <Button onClick={exportJson}>
             <Download size={14} /> Export backup
           </Button>
-          <Button onClick={() => fileRef.current?.click()}>
+          <Button disabled={!isAdmin} onClick={() => fileRef.current?.click()}>
             <Upload size={14} /> Import backup
           </Button>
           <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={(e) => e.target.files?.[0] && importJson(e.target.files[0])} />
           <Button
             variant="ghost"
+            disabled={!isAdmin}
             onClick={() => {
               if (confirm('Replace everything with demo data?')) useStore.getState().resetDemo();
             }}
@@ -183,6 +195,7 @@ export function SettingsView() {
           </Button>
           <Button
             variant="danger"
+            disabled={!isAdmin}
             onClick={() => {
               if (confirm('Delete ALL data? This cannot be undone.')) useStore.getState().clearAll();
             }}

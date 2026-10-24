@@ -54,9 +54,9 @@ export function RosterView() {
     setDay(next);
   };
 
-  const generate = () => {
-    setReport(useStore.getState().generate(periodStart));
+  const generate = async () => {
     setConfirmGen(false);
+    setReport(await useStore.getState().generate(periodStart));
   };
 
   return (

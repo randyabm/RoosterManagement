@@ -4,13 +4,30 @@ Web app for building fortnightly staff rosters under Australian employment condi
 
 ## Run
 
+Requirements: Node 22+ and Docker (for PostgreSQL).
+
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm test         # engine tests
+cp .env.example .env
+npm run db:up     # PostgreSQL 17 on localhost:5434 (also creates the roster_test database)
+npm run dev       # web on http://localhost:5173 + API on http://localhost:3001
 ```
 
-Data is stored in the browser (localStorage). Use **Settings → Export backup** to move it elsewhere. The first load contains demo data ("Harbour Café").
+On first run the app asks you to create the **admin account** (optionally with demo data). Admins add the other users in *Settings → Users*.
+
+```bash
+npm test          # domain + API tests (API tests need the database running)
+npm run build     # type-check web + server, build the frontend into dist/
+npm start         # production: one Node process serving the API and dist/ (uses PORT, DATABASE_URL)
+```
+
+### Backend
+
+- `server/` — Fastify + PostgreSQL. Migrations in `server/migrations/` run automatically on start.
+- **Commands**: every change is a command (`src/domain/commands.ts`) sent to `POST /api/commands`. The server runs the same function the domain tests use, inside a transaction with a lock so concurrent edits never interleave, stores the diff and returns it to the browser.
+- **Live updates**: `GET /api/events` (Server-Sent Events) tells every open browser when data changes, so several managers see each other's changes without refreshing.
+- **Users & roles**: email + password (scrypt hashes), session cookie (httpOnly). *Admin*: everything incl. settings, users, import/clear. *Manager*: rosters, incidents, staff, positions, leave. *Viewer*: read only. Incidents and published rosters are stamped with the signed-in user.
+- Environment: see `.env.example` (`DATABASE_URL`, `API_PORT`, `COOKIE_SECURE`, `SESSION_DAYS`, `TEST_DATABASE_URL`).
 
 ## Features
 
@@ -26,6 +43,7 @@ Data is stored in the browser (localStorage). Use **Settings → Export backup**
 
 ## Code layout
 
-- `src/domain/` – pure TypeScript rules engine (`rules.ts`, `generator.ts`, `replacement.ts`, `issues.ts`), easy to move to a backend later.
-- `src/store/` – Zustand store with persistence.
+- `src/domain/` – pure TypeScript rules engine (`rules.ts`, `generator.ts`, `replacement.ts`, `issues.ts`) and `commands.ts`, shared by the browser and the server.
+- `server/` – API (`app.ts`), database access (`repo.ts`, `db.ts`), auth (`auth.ts`) and migrations.
+- `src/store/` – Zustand store that sends commands to the API and applies the returned changes.
 - `src/views/`, `src/components/` – React UI (Tailwind).

@@ -96,11 +96,7 @@ export function LeaveView() {
 
 /** Unassign every shift that clashes with the leave; they show up as vacancies to replace. */
 function vacate(l: Leave) {
-  const { shifts, updateShift } = useStore.getState();
-  const at = new Date().toISOString();
-  for (const s of shifts)
-    if (s.employeeId === l.employeeId && leaveBlocksShift(l, s))
-      updateShift(s.id, { employeeId: null, locked: false, vacatedBy: { employeeId: l.employeeId, reason: l.type, at } });
+  void useStore.getState().releaseLeaveShifts(l.id);
 }
 
 function LeaveForm({ initial, onClose }: { initial: Leave; onClose: () => void }) {
@@ -112,7 +108,8 @@ function LeaveForm({ initial, onClose }: { initial: Leave; onClose: () => void }
   const pos = new Map(data.positions.map((p) => [p.id, p]));
 
   const save = (andVacate: boolean) => {
-    useStore.getState().upsertLeave(l);
+    void useStore.getState().upsertLeave(l);
+    // Commands run in order, so the leave exists by the time the shifts are released.
     if (andVacate) vacate(l);
     onClose();
   };

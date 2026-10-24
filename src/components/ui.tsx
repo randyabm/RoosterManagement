@@ -1,5 +1,5 @@
 import { X } from 'lucide-react';
-import { useEffect, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
 import { WEEKDAY_SHORT } from '../domain/dates';
 import type { ContractType, Weekday } from '../domain/types';
 import { CONTRACT_SHORT } from '../domain/rules';
@@ -167,4 +167,29 @@ export function initials(name: string): string {
 export function firstName(name: string): string {
   const [f, l] = name.split(/\s+/);
   return l ? `${f} ${l[0]}.` : f;
+}
+
+/**
+ * Text/number input that saves when you leave the field (or press Enter) instead of on every
+ * keystroke — each save is a request to the server.
+ */
+export function LazyInput({
+  value,
+  onCommit,
+  ...rest
+}: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & { value: string | number; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft !== null && draft !== String(value)) onCommit(draft);
+    setDraft(null);
+  };
+  return (
+    <input
+      {...rest}
+      value={draft ?? String(value)}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+    />
+  );
 }
