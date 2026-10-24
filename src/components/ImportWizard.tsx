@@ -92,7 +92,7 @@ export function ImportWizard({ kind, onClose }: { kind: ImportKind; onClose: () 
       const s = useStore.getState();
       let out: { added: number; updated: number; released?: number };
       if (kind === 'employees') {
-        const used = new Set((items as Employee[]).flatMap((e) => e.skills));
+        const used = new Set((items as Employee[]).flatMap((e) => [...e.skills, ...(e.trainingFor ?? [])]));
         out = (await s.run({ type: 'importEmployees', employees: items as Employee[], newPositions: result.newPositions.filter((p) => used.has(p.id)), fileName })) as typeof out;
       } else if (kind === 'positions') out = (await s.run({ type: 'importPositions', positions: items as Position[], fileName })) as typeof out;
       else out = (await s.run({ type: 'importLeave', leaves: items as Leave[], release, fileName })) as typeof out;

@@ -42,6 +42,8 @@ export interface Employee {
   allowOvertime?: boolean;
   /** Position ids the employee is trained for. The first one is their main position. */
   skills: string[];
+  /** Positions the employee is currently learning (shadowing a trained colleague). */
+  trainingFor?: string[];
   availability: DayAvailability[]; // length 7, index = Weekday
   active: boolean;
   notes?: string;
@@ -130,6 +132,11 @@ export interface Shift {
   locked: boolean;
   vacatedBy?: { employeeId: string; reason: LeaveType; at: string };
   note?: string;
+  /**
+   * Set when this is a trainee shadowing the person on another shift. Trainee shifts are extra:
+   * they don't count towards covering the position, but they are paid hours for the trainee.
+   */
+  training?: { trainerShiftId: string };
 }
 
 export interface Holiday {
@@ -180,6 +187,7 @@ export type IncidentType =
   | 'shift_removed'
   | 'roster'
   | 'import'
+  | 'training'
   | 'note';
 
 /** One entry of the log of everything that happened while a roster was running. */

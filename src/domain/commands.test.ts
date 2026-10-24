@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { applyCommand, type Command } from './commands';
 import { generateRoster } from './generator';
 import { diffRoster, latestVersion, shiftsInPeriod } from './history';
+import { findIssues } from './issues';
+import { RosterIndex } from './rules';
 import { demoData } from './seed';
 import type { AppData } from './types';
 
@@ -111,5 +113,69 @@ describe('other commands', () => {
     run({ type: 'applyMove', vacantShiftId: vacant.id, moverId: mover, fromShiftId: from.id, backfillId: 'emp_diego', text: 'move' });
     expect(st().shifts.find((x) => x.id === vacant.id)?.employeeId).toBe(mover);
     expect(st().shifts.find((x) => x.id === from.id)?.employeeId).toBe('emp_diego');
+  });
+});
+
+describe('training', () => {
+  // Someone not trained as a barista and free that Wednesday learns Barista next to whoever works the Morning shift.
+  const barista = () => st().shifts.find((x) => x.positionId === 'pos_bar' && x.templateId === 'tpl_bar_am' && x.date === '2026-10-28' && x.employeeId)!;
+  const trainee = () => st().shifts.find((x) => x.training)!;
+  let learner = '';
+  beforeEach(() => {
+    learner = st().employees.find(
+      (e) => !e.skills.includes('pos_bar') && e.availability[2].available && !st().leaves.some((l) => l.employeeId === e.id && l.start <= '2026-10-28' && l.end >= '2026-10-28'),
+    )!.id;
+    // Free them that day so they can spend it training.
+    for (const x of st().shifts.filter((y) => y.employeeId === learner && y.date === '2026-10-28')) run({ type: 'deleteShift', id: x.id });
+  });
+
+  it('adds a trainee as an extra, paid shift and marks the position as in training', () => {
+    const b = barista();
+    const id = run({ type: 'addTrainee', shiftId: b.id, employeeId: learner }) as string;
+    const t = st().shifts.find((x) => x.id === id)!;
+    expect(t).toMatchObject({ employeeId: learner, positionId: 'pos_bar', start: b.start, end: b.end, training: { trainerShiftId: b.id } });
+    expect(st().employees.find((e) => e.id === learner)?.trainingFor).toEqual(['pos_bar']);
+    expect(new RosterIndex(st()).weekHours(learner, '2026-10-28')).toBeGreaterThan(0);
+    // No skill needed to be a trainee, and no "not trained" alert.
+    expect(findIssues(st(), PS).some((i) => i.shiftId === id)).toBe(false);
+  });
+
+  it("doesn't count as cover and survives regenerating the roster", () => {
+    const b = barista();
+    run({ type: 'addTrainee', shiftId: b.id, employeeId: learner });
+    const { report, shifts } = generateRoster(st(), PS);
+    const t = shifts.find((x) => x.training)!;
+    const trainer = shifts.find((x) => x.id === t.training!.trainerShiftId)!;
+    expect(trainer).toMatchObject({ positionId: 'pos_bar', date: '2026-10-28', start: b.start });
+    expect(trainer.employeeId).toBeTruthy();
+    // The barista slot is still filled by a trained person (trainee didn't use up the headcount).
+    expect(shifts.filter((x) => !x.training && x.positionId === 'pos_bar' && x.templateId === 'tpl_bar_am' && x.date === '2026-10-28')).toHaveLength(1);
+    expect(report.totalSlots).toBe(110);
+  });
+
+  it('removes the trainee shift (not a vacancy) when the trainee is absent', () => {
+    const uncovered = () => findIssues(st(), PS).filter((i) => i.kind === 'uncovered').length;
+    const before = uncovered();
+    run({ type: 'addTrainee', shiftId: barista().id, employeeId: learner });
+    const vacated = run({ type: 'reportAbsence', shiftId: trainee().id, leaveType: 'personal' }) as string[];
+    expect(st().shifts.some((x) => x.training)).toBe(false);
+    expect(vacated).toEqual([]);
+    expect(uncovered()).toBe(before);
+  });
+
+  it('warns when the trainer is no longer there', () => {
+    const b = barista();
+    run({ type: 'addTrainee', shiftId: b.id, employeeId: learner });
+    run({ type: 'reportAbsence', shiftId: b.id, leaveType: 'personal' });
+    expect(findIssues(st(), PS).some((i) => i.kind === 'trainer_missing' && i.shiftId === trainee().id)).toBe(true);
+  });
+
+  it('completing training moves the position to trained and logs the hours', () => {
+    run({ type: 'addTrainee', shiftId: barista().id, employeeId: learner });
+    state = applyCommand(state, { type: 'completeTraining', employeeId: learner, positionId: 'pos_bar' }, { user: 'Randy', now: '2026-10-30T10:00:00.000Z' }).data;
+    const e = st().employees.find((x) => x.id === learner)!;
+    expect(e.skills).toContain('pos_bar');
+    expect(e.trainingFor).toEqual([]);
+    expect(st().incidents.at(-1)?.summary).toBe(`${e.name} is now trained for Barista (7.5h of training shifts)`);
   });
 });

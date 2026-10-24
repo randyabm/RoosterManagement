@@ -1,10 +1,10 @@
-import { ArrowRightLeft, Clock, History, Lock, LockOpen, LogOut, Phone, Search, Trash2, TriangleAlert, UserMinus, UserPlus, UserX, XCircle } from 'lucide-react';
+import { ArrowRightLeft, Clock, GraduationCap, History, Lock, LockOpen, LogOut, Phone, Search, Trash2, TriangleAlert, UserMinus, UserPlus, UserX, XCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { addDays, diffDays, fmtDay, fmtHours } from '../domain/dates';
 import { INCIDENT_LABEL } from '../domain/history';
 import { CATEGORY_LABEL, suggestAdjustments, suggestReplacements, type Candidate } from '../domain/replacement';
 import { LEAVE_INFO, shiftHours, sortShifts, timeLabel } from '../domain/rules';
-import type { LeaveType } from '../domain/types';
+import type { LeaveType, Shift } from '../domain/types';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { LoadBar } from './LoadBar';
@@ -55,6 +55,8 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
   };
   const editChanged = edit.start !== shift.start || edit.end !== shift.end || edit.breakMinutes !== shift.breakMinutes;
 
+  const trainerShift = shift.training ? data.shifts.find((s) => s.id === shift.training!.trainerShiftId) : undefined;
+
   const doAssign = (empId: string) => {
     assign(shift.id, empId, vacant ? 'replacement' : 'manual');
     setSearch(false);
@@ -67,6 +69,11 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
         <div className="flex items-center gap-2">
           <span className="h-3 w-3 rounded-full" style={{ background: pos?.color }} />
           {pos?.name} · {fmtDay(shift.date)}
+          {shift.training && (
+            <Badge color="violet">
+              <GraduationCap size={12} /> Trainee
+            </Badge>
+          )}
         </div>
       }
     >
@@ -92,6 +99,19 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
               <span className="h-8 w-8 shrink-0 rounded-full" style={{ background: emp.color }} />
               <div className="min-w-0 flex-1">
                 <div className="font-semibold text-slate-900">{emp.name}</div>
+                {shift.training && (
+                  <div className="text-xs text-violet-700">
+                    Training — shadowing{' '}
+                    {trainerShift?.employeeId ? (
+                      <button className="font-semibold underline" onClick={() => onOpenShift?.(trainerShift.id)}>
+                        {idx.empById.get(trainerShift.employeeId)?.name}
+                      </button>
+                    ) : (
+                      <b className="text-red-600">nobody trained at the moment</b>
+                    )}{' '}
+                    · doesn't count as cover
+                  </div>
+                )}
                 <div className="flex items-center gap-2 text-xs text-slate-500">
                   <ContractBadge type={emp.contractType} />
                   {emp.phone && (
@@ -132,12 +152,27 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
                 <Button size="sm" onClick={() => setAction('no_show')}>
                   <XCircle size={14} /> No-show
                 </Button>
-                <Button size="sm" onClick={() => setSearch((v) => !v)}>
-                  <Search size={14} /> {search ? 'Hide options' : 'Find replacement'}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => assign(shift.id, null)}>
-                  <UserMinus size={14} /> Unassign
-                </Button>
+                {shift.training ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      deleteShift(shift.id);
+                      onClose();
+                    }}
+                  >
+                    <UserMinus size={14} /> Remove trainee
+                  </Button>
+                ) : (
+                  <>
+                    <Button size="sm" onClick={() => setSearch((v) => !v)}>
+                      <Search size={14} /> {search ? 'Hide options' : 'Find replacement'}
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => assign(shift.id, null)}>
+                      <UserMinus size={14} /> Unassign
+                    </Button>
+                  </>
+                )}
               </div>
             )}
             {action === 'absence' && (
@@ -254,6 +289,8 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
             )}
           </section>
         )}
+
+        {!shift.training && <TraineesSection shiftId={shift.id} onOpenShift={onOpenShift} />}
 
         {siblings.length > 1 && (
           <section className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
@@ -479,5 +516,95 @@ function CandidateCard({ c, best, hours, onAssign }: { c: Candidate; best?: bool
         </div>
       )}
     </div>
+  );
+}
+
+/** People learning this position by working alongside whoever is on this shift. */
+function TraineesSection({ shiftId, onOpenShift }: { shiftId: string; onOpenShift?: (id: string) => void }) {
+  const data = useData();
+  const idx = useIndex(data);
+  const [adding, setAdding] = useState(false);
+  const [pick, setPick] = useState('');
+  const shift = data.shifts.find((s) => s.id === shiftId)!;
+  const trainees = data.shifts.filter((s) => s.training?.trainerShiftId === shiftId);
+  const pos = data.positions.find((p) => p.id === shift.positionId);
+
+  const candidates = useMemo(() => {
+    const probe: Shift = { ...shift, id: '__trainee', employeeId: null, training: { trainerShiftId: shift.id } };
+    return data.employees
+      .filter((e) => e.active && !e.skills.includes(shift.positionId) && e.id !== shift.employeeId && !trainees.some((t) => t.employeeId === e.id))
+      .map((e) => ({ e, ev: idx.evaluate(e, probe, 'none'), learning: !!e.trainingFor?.includes(shift.positionId) }))
+      .sort((a, b) => Number(b.learning) - Number(a.learning) || a.ev.hard.length - b.ev.hard.length || a.e.name.localeCompare(b.e.name));
+  }, [data, idx, shift, trainees]);
+  const picked = candidates.find((c) => c.e.id === pick);
+
+  return (
+    <section className="rounded-lg border border-violet-200 bg-violet-50/40 p-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-violet-800">
+          <GraduationCap size={14} /> Trainees {trainees.length > 0 && `· ${trainees.length}`}
+        </div>
+        {!adding && (
+          <Button size="sm" disabled={!shift.employeeId} title={shift.employeeId ? undefined : 'Assign a trained person first'} onClick={() => setAdding(true)}>
+            Add trainee
+          </Button>
+        )}
+      </div>
+      {trainees.map((t) => (
+        <div key={t.id} className="mt-2 flex items-center gap-2 text-sm">
+          <span className="h-2.5 w-2.5 rounded-full" style={{ background: idx.empById.get(t.employeeId!)?.color }} />
+          <button className="flex-1 text-left font-medium text-slate-800 hover:underline" onClick={() => onOpenShift?.(t.id)}>
+            {idx.empById.get(t.employeeId!)?.name}
+          </button>
+          <span className="text-xs text-slate-500">{timeLabel(t)}</span>
+          <Button size="sm" variant="ghost" onClick={() => useStore.getState().deleteShift(t.id)}>
+            Remove
+          </Button>
+        </div>
+      ))}
+      {!trainees.length && !adding && (
+        <p className="mt-1 text-xs text-slate-500">Someone learning {pos?.name} can work this shift alongside {shift.employeeId ? idx.empById.get(shift.employeeId)?.name : 'the person rostered'}. Trainees don't count as cover.</p>
+      )}
+      {adding && (
+        <div className="mt-2 space-y-2">
+          <select className="w-full" value={pick} onChange={(e) => setPick(e.target.value)} autoFocus>
+            <option value="">Choose who is training…</option>
+            {candidates.map(({ e, ev, learning }) => (
+              <option key={e.id} value={e.id} disabled={ev.hard.length > 0}>
+                {e.name}
+                {learning ? ' · in training' : ''}
+                {ev.hard.length ? ` — ${ev.hard[0]}` : ev.soft.length ? ` — ⚠ ${ev.soft[0]}` : ''}
+              </option>
+            ))}
+          </select>
+          {picked && (picked.ev.soft.length > 0 || picked.ev.overtime > 0) && (
+            <ul className="text-xs text-amber-700">
+              {picked.ev.soft.map((m) => (
+                <li key={m}>⚠ {m}</li>
+              ))}
+              {picked.ev.overtime > 0 && <li>⚠ +{fmtHours(picked.ev.overtime)} overtime</li>}
+            </ul>
+          )}
+          {picked && !picked.learning && <p className="text-xs text-slate-500">{pos?.name} will be added to {picked.e.name.split(' ')[0]}'s positions in training.</p>}
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!picked}
+              onClick={() => {
+                void useStore.getState().addTrainee(shift.id, pick);
+                setAdding(false);
+                setPick('');
+              }}
+            >
+              Add trainee
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setAdding(false)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

@@ -1,4 +1,4 @@
-import { Lock } from 'lucide-react';
+import { GraduationCap, Lock } from 'lucide-react';
 import type { Employee, Position, Shift } from '../../domain/types';
 import { firstName } from '../../components/ui';
 
@@ -35,6 +35,23 @@ export function ShiftChip({
     return (
       <button onClick={onClick} className="w-full truncate rounded border border-amber-300 bg-amber-50 px-1.5 py-1 text-left text-[11px] font-medium text-amber-800 hover:bg-amber-100">
         Temp: {shift.tempWorker}
+      </button>
+    );
+  }
+  if (shift.training) {
+    return (
+      <button
+        onClick={onClick}
+        title={`${emp?.name ?? ''} — trainee ${shift.start}–${shift.end} (doesn't count as cover)`}
+        className={`flex w-full items-center gap-1 truncate rounded border border-dashed px-1.5 py-1 text-left text-[11px] font-medium hover:brightness-95 ${
+          conflict ? 'border-red-400 bg-red-50 text-red-700' : 'border-violet-300 bg-violet-50 text-violet-800'
+        }`}
+      >
+        <GraduationCap size={11} className="shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{label ?? (emp ? firstName(emp.name) : '?')}</span>
+          {sub && <span className="block truncate text-[10px] font-normal opacity-70">{sub}</span>}
+        </span>
       </button>
     );
   }

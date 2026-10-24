@@ -2,7 +2,7 @@ import { addDays, diffDays, fmtDay, fmtHours, inRange, mondayOf } from './dates'
 import { LEAVE_INFO, RosterIndex, maxConsecutiveDays, maxOvertimeWeek, leaveBlocksShift, sortShifts, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, ISODate } from './types';
 
-export type IssueKind = 'uncovered' | 'leave_conflict' | 'overlap' | 'over_max' | 'overtime' | 'streak' | 'under_target' | 'skill' | 'rest';
+export type IssueKind = 'uncovered' | 'leave_conflict' | 'trainer_missing' | 'overlap' | 'over_max' | 'overtime' | 'streak' | 'under_target' | 'skill' | 'rest';
 
 export interface Issue {
   kind: IssueKind;
@@ -15,6 +15,7 @@ export interface Issue {
 
 export const ISSUE_LABEL: Record<IssueKind, string> = {
   uncovered: 'Uncovered',
+  trainer_missing: 'Trainee without trainer',
   leave_conflict: 'Leave conflict',
   overlap: 'Double booked',
   over_max: 'Over maximum',
@@ -47,7 +48,18 @@ export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
     const leave = data.leaves.find((l) => l.employeeId === emp.id && leaveBlocksShift(l, s));
     if (leave)
       issues.push({ kind: 'leave_conflict', severity: 'high', text: `${emp.name} is on ${LEAVE_INFO[leave.type].short} — ${where}`, shiftId: s.id, employeeId: emp.id, date: s.date });
-    if (!emp.skills.includes(s.positionId))
+    if (s.training) {
+      const trainer = data.shifts.find((x) => x.id === s.training!.trainerShiftId);
+      if (!trainer?.employeeId)
+        issues.push({
+          kind: 'trainer_missing',
+          severity: 'medium',
+          text: `${emp.name} is training ${trainer?.tempWorker ? `with a temp (${trainer.tempWorker})` : 'with nobody trained'} — ${where}`,
+          shiftId: s.id,
+          employeeId: emp.id,
+          date: s.date,
+        });
+    } else if (!emp.skills.includes(s.positionId))
       issues.push({ kind: 'skill', severity: 'medium', text: `${emp.name} is not trained — ${where}`, shiftId: s.id, employeeId: emp.id, date: s.date });
     const ev = idx.evaluate(emp, s, 'none');
     if (ev.hard.some((h) => h.startsWith('Already working')))

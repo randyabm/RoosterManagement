@@ -27,7 +27,8 @@ export function PositionsGrid({ data, idx, days, today, conflicts, onOpenShift, 
         <div className="sticky top-0 z-10 grid border-b border-slate-200 bg-slate-50" style={{ gridTemplateColumns: cols }}>
           <div className="px-3 py-2 text-xs font-semibold text-slate-500">Position / shift</div>
           {days.map((d) => {
-            const list = byDay.get(d)!;
+            // Trainees are extra people: they don't count as needed or covered.
+            const list = byDay.get(d)!.filter((s) => !s.training);
             const covered = list.filter((s) => s.employeeId || s.tempWorker).length;
             const holiday = data.holidays.find((h) => h.date === d);
             return (

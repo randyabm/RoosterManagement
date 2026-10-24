@@ -1,7 +1,7 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { GraduationCap, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { WEEKDAY_LONG, fmtHours, mondayOf, todayISO } from '../domain/dates';
-import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, weeklyMax, weeklyTarget } from '../domain/rules';
+import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, shiftHours, weeklyMax, weeklyTarget } from '../domain/rules';
 import { PALETTE } from '../domain/seed';
 import type { ContractType, Employee } from '../domain/types';
 import { uid } from '../domain/uid';
@@ -108,6 +108,11 @@ export function EmployeesView() {
                     </td>
                     <td className="px-4 py-2.5">
                       <div className="flex flex-wrap gap-1">
+                        {e.trainingFor?.map((s) => (
+                          <span key={`t-${s}`} className="inline-flex items-center gap-0.5 rounded border border-dashed border-violet-300 bg-violet-50 px-1.5 py-0.5 text-[11px] font-medium text-violet-800" title="In training">
+                            <GraduationCap size={10} /> {pos.get(s)?.name ?? '?'}
+                          </span>
+                        ))}
                         {e.skills.map((s, i) => (
                           <span key={s} className="rounded px-1.5 py-0.5 text-[11px] font-medium text-white" style={{ background: pos.get(s)?.color ?? '#94a3b8' }}>
                             {i === 0 ? '★ ' : ''}
@@ -145,7 +150,18 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
   const set = (patch: Partial<Employee>) => setE((p) => ({ ...p, ...patch }));
   const rule = data.settings.contractRules[e.contractType];
 
-  const toggleSkill = (id: string) => set({ skills: e.skills.includes(id) ? e.skills.filter((s) => s !== id) : [...e.skills, id] });
+  const toggleSkill = (id: string) =>
+    set({
+      skills: e.skills.includes(id) ? e.skills.filter((s) => s !== id) : [...e.skills, id],
+      trainingFor: (e.trainingFor ?? []).filter((t) => t !== id),
+    });
+  const toggleTraining = (id: string) =>
+    set({ trainingFor: e.trainingFor?.includes(id) ? e.trainingFor.filter((t) => t !== id) : [...(e.trainingFor ?? []), id] });
+  const today = todayISO();
+  /** Hours already worked as a trainee in each position. */
+  const trainedHours = (positionId: string) =>
+    data.shifts.filter((s) => s.training && s.employeeId === e.id && s.positionId === positionId && s.date <= today).reduce((a, s) => a + shiftHours(s), 0);
+  const upcomingTraining = (positionId: string) => data.shifts.filter((s) => s.training && s.employeeId === e.id && s.positionId === positionId && s.date > today).length;
   const makeMain = (id: string) => set({ skills: [id, ...e.skills.filter((s) => s !== id)] });
 
   return (
@@ -305,6 +321,45 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
                 </div>
               );
             })}
+          </div>
+
+          <h3 className="flex items-center gap-1.5 pt-2 text-xs font-semibold uppercase tracking-wide text-violet-700">
+            <GraduationCap size={14} /> In training
+          </h3>
+          <p className="text-[11px] text-slate-400">Positions {e.name.split(' ')[0] || 'this person'} is learning. Add them as a trainee on a shift (open the shift in the roster); trainee shifts don't count as cover.</p>
+          <div className="space-y-1">
+            {data.positions
+              .filter((p) => !e.skills.includes(p.id))
+              .map((p) => {
+                const on = !!e.trainingFor?.includes(p.id);
+                const done = trainedHours(p.id);
+                const next = upcomingTraining(p.id);
+                return (
+                  <div key={p.id} className={`flex items-center gap-2 rounded-md px-2 py-1 ${on ? 'bg-violet-50' : 'hover:bg-slate-50'}`}>
+                    <input type="checkbox" checked={on} onChange={() => toggleTraining(p.id)} />
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />
+                    <span className="flex-1 text-sm">{p.name}</span>
+                    {on && (
+                      <>
+                        <span className="text-[11px] text-violet-700">
+                          {fmtHours(done)} done{next ? ` · ${next} upcoming` : ''}
+                        </span>
+                        {exists && (
+                          <button
+                            className="rounded bg-violet-600 px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-violet-700"
+                            onClick={() => {
+                              void useStore.getState().completeTraining(e.id, p.id);
+                              set({ skills: [...e.skills, p.id], trainingFor: (e.trainingFor ?? []).filter((t) => t !== p.id) });
+                            }}
+                          >
+                            Mark as trained
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
           </div>
 
           <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Availability</h3>

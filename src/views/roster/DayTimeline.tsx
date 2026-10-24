@@ -45,7 +45,8 @@ export function DayTimeline({
       <div className="rounded-xl border border-slate-200 bg-white p-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="text-sm text-slate-500">
-            {shifts.length} shifts · {fmtHours(hoursTotal)} · {shifts.filter((s) => !s.employeeId && !s.tempWorker).length} vacant
+            {shifts.filter((s) => !s.training).length} shifts · {fmtHours(hoursTotal)} · {shifts.filter((s) => !s.employeeId && !s.tempWorker).length} vacant
+            {shifts.some((s) => s.training) && ` · ${shifts.filter((s) => s.training).length} trainee`}
           </div>
           <Button size="sm" onClick={() => setAdding(true)}>
             <Plus size={14} /> Add shift
@@ -77,9 +78,16 @@ export function DayTimeline({
                       className={`absolute top-1 bottom-1 flex items-center truncate rounded px-2 text-[11px] font-semibold shadow-sm hover:brightness-95 ${
                         vacant ? 'border-2 border-dashed border-red-400 bg-red-50 text-red-600' : conflicts.has(s.id) ? 'bg-red-500 text-white' : 'text-white'
                       }`}
-                      style={{ left: pct(a), width: pct(b - a + startH * 60), background: vacant || conflicts.has(s.id) ? undefined : s.tempWorker ? '#d97706' : p?.color }}
+                      style={{
+                        left: pct(a),
+                        width: pct(b - a + startH * 60),
+                        background: vacant || conflicts.has(s.id) ? undefined : s.tempWorker ? '#d97706' : p?.color,
+                        // Trainees: striped and lighter, they don't count as cover.
+                        ...(s.training && !conflicts.has(s.id) ? { opacity: 0.6, backgroundImage: 'repeating-linear-gradient(135deg, rgb(255 255 255 / 0.35) 0 6px, transparent 6px 12px)' } : {}),
+                      }}
                     >
-                      {vacant ? 'VACANT' : s.tempWorker ? `Temp: ${s.tempWorker}` : emp?.name} · {s.start}–{s.end}
+                      {vacant ? 'VACANT' : s.tempWorker ? `Temp: ${s.tempWorker}` : emp?.name}
+                      {s.training ? ' (trainee)' : ''} · {s.start}–{s.end}
                     </button>
                   </div>
                 </div>

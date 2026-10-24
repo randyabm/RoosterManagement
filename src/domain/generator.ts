@@ -77,7 +77,7 @@ export function generateRoster(data: AppData, periodStart: ISODate): { shifts: S
   const slots: Shift[] = [];
   for (const date of days) {
     for (const d of demandFor(data, date)) {
-      const already = kept.filter((k) => k.date === date && k.positionId === d.positionId && k.templateId === d.templateId).length;
+      const already = kept.filter((k) => !k.training && k.date === date && k.positionId === d.positionId && k.templateId === d.templateId).length;
       for (let i = already; i < d.headcount; i++) {
         slots.push({
           id: uid(),
@@ -98,10 +98,10 @@ export function generateRoster(data: AppData, periodStart: ISODate): { shifts: S
   const idx = new RosterIndex(data, [...outside, ...kept]);
   const report: GenerationReport = {
     periodStart,
-    totalSlots: slots.length + kept.length,
+    totalSlots: slots.length + kept.filter((k) => !k.training).length,
     filled: 0,
     unfilled: 0,
-    keptLocked: kept.length,
+    keptLocked: kept.filter((k) => !k.training).length,
     byContract: { full_time: 0, part_time: 0, casual: 0 },
     recurringApplied: 0,
     recurringIssues: [],
@@ -177,7 +177,17 @@ export function generateRoster(data: AppData, periodStart: ISODate): { shifts: S
     }
   }
 
+  // Trainees shadow whoever now works the matching shift (the old shift may have been regenerated).
+  const all = [...outside, ...kept, ...slots];
+  const ids = new Set(all.map((s) => s.id));
+  for (const t of kept) {
+    if (!t.training || ids.has(t.training.trainerShiftId)) continue;
+    const trainer = all.find((s) => !s.training && s.date === t.date && s.positionId === t.positionId && s.start === t.start && s.end === t.end && s.employeeId);
+    if (trainer) t.training = { trainerShiftId: trainer.id };
+  }
+
   for (const s of [...slots, ...kept]) {
+    if (s.training) continue;
     if (s.employeeId) {
       report.filled++;
       const e = idx.empById.get(s.employeeId);

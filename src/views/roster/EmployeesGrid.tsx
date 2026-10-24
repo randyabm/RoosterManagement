@@ -90,7 +90,7 @@ export function EmployeesGrid({ data, idx, days, today, conflicts, onOpenShift, 
                             position={pos.get(s.positionId)}
                             conflict={conflicts.has(s.id)}
                             onClick={() => onOpenShift(s.id)}
-                            label={pos.get(s.positionId)?.name ?? '?'}
+                            label={`${pos.get(s.positionId)?.name ?? '?'}${s.training ? ' (training)' : ''}`}
                             sub={`${s.start}–${s.end}`}
                           />
                         ))}

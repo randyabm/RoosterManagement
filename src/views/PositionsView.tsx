@@ -79,6 +79,13 @@ export function PositionsView() {
                 </tbody>
               </table>
               <div className="mt-3 flex flex-wrap gap-1">
+                {data.employees
+                  .filter((e) => e.active && e.trainingFor?.includes(p.id))
+                  .map((e) => (
+                    <span key={`t-${e.id}`} className="rounded-full border border-dashed border-violet-300 bg-violet-50 px-2 py-0.5 text-[11px] text-violet-800" title="In training">
+                      🎓 {e.name.split(' ')[0]}
+                    </span>
+                  ))}
                 {trained.map((e) => (
                   <span key={e.id} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
                     {e.name.split(' ')[0]}

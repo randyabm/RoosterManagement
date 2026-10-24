@@ -170,7 +170,7 @@ export function RosterView() {
 
         {/* Stats */}
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Stat label="Shifts this fortnight" value={String(periodShifts.length)} />
+          <Stat label="Shifts this fortnight" value={String(periodShifts.filter((s) => !s.training).length)} />
           <Stat label="Rostered hours" value={fmtHours(hours)} />
           <Stat label="Vacant" value={String(vacant.length)} tone={vacant.length ? 'red' : 'green'} />
           <Stat label="Alerts" value={String(issues.filter((i) => i.kind !== 'uncovered').length)} tone={conflicts.size ? 'amber' : 'slate'} />

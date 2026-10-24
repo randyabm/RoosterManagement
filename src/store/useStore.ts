@@ -68,6 +68,8 @@ interface Actions {
   reportNoShow(shiftId: string, note?: string): Promise<unknown>;
   applyMove(vacantShiftId: string, move: MoveOption): Promise<unknown>;
   addNote(date: ISODate, text: string, employeeId?: string): Promise<unknown>;
+  addTrainee(shiftId: string, employeeId: string): Promise<unknown>;
+  completeTraining(employeeId: string, positionId: string): Promise<unknown>;
   deleteIncident(id: string): Promise<unknown>;
 
   resetDemo(): Promise<unknown>;
@@ -173,6 +175,8 @@ export const useStore = create<Store>()((set) => {
     applyMove: (vacantShiftId, move) =>
       run({ type: 'applyMove', vacantShiftId, moverId: move.mover.id, fromShiftId: move.fromShift.id, backfillId: move.backfill?.employee.id, text: move.text }),
     addNote: (date, text, employeeId) => run({ type: 'addNote', date, text, employeeId }),
+    addTrainee: (shiftId, employeeId) => run({ type: 'addTrainee', shiftId, employeeId }),
+    completeTraining: (employeeId, positionId) => run({ type: 'completeTraining', employeeId, positionId }),
     deleteIncident: (id) => run({ type: 'deleteIncident', id }),
 
     resetDemo: () => run({ type: 'resetDemo' }),

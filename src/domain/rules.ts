@@ -222,7 +222,8 @@ export class RosterIndex {
     const out: Evaluation = { hard: [], soft: [], warnings: [], overtime: 0 };
     const { settings } = this.data;
     if (!emp.active) out.hard.push('Employee is inactive');
-    if (!emp.skills.includes(shift.positionId)) out.hard.push('Not trained for this position');
+    // A trainee is learning the position, so they don't need to be trained for it yet.
+    if (!shift.training && !emp.skills.includes(shift.positionId)) out.hard.push('Not trained for this position');
 
     const leave = this.data.leaves.find((l) => l.employeeId === emp.id && leaveBlocksShift(l, shift));
     if (leave) out.hard.push(`On ${LEAVE_INFO[leave.type].label}`);

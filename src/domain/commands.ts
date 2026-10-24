@@ -1,7 +1,7 @@
 import { diffDays, fmtDay } from './dates';
 import { generateRoster, type GenerationReport } from './generator';
 import { isPublished, periodEnd, versionsOf } from './history';
-import { LEAVE_INFO, leaveBlocksShift, timeLabel } from './rules';
+import { LEAVE_INFO, leaveBlocksShift, shiftHours, timeLabel } from './rules';
 import { demoData, emptyData } from './seed';
 import type {
   AppData,
@@ -52,6 +52,10 @@ export type Command =
   | { type: 'reportNoShow'; shiftId: string; note?: string }
   | { type: 'applyMove'; vacantShiftId: string; moverId: string; fromShiftId: string; backfillId?: string; text: string }
   | { type: 'addNote'; date: ISODate; text: string; employeeId?: string }
+  /** Puts someone on a shift as a trainee, shadowing whoever works that shift. */
+  | { type: 'addTrainee'; shiftId: string; employeeId: string }
+  /** The trainee is ready: the position moves from "in training" to their trained positions. */
+  | { type: 'completeTraining'; employeeId: string; positionId: string }
   | { type: 'deleteIncident'; id: string }
   | { type: 'importEmployees'; employees: Employee[]; newPositions: Position[]; fileName?: string }
   | { type: 'importPositions'; positions: Position[]; fileName?: string }
@@ -121,7 +125,12 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
   /** Log only once the period is published: before that, edits are just planning. */
   const logIfPublished = (date: ISODate, i: Omit<Incident, 'id' | 'at' | 'recordedBy'>): Incident[] => (isPublished(s, date) ? [incident(i)] : []);
   const shiftById = (id: string) => s.shifts.find((y) => y.id === id);
-  const done = (patch: Partial<AppData>, result?: unknown): CommandResult => ({ data: { ...s, ...patch }, result });
+  // A trainee shift without its trainee means nothing (it was never needed to cover the position),
+  // so whenever a trainee is taken off (absence, no-show, unassign…) their shift goes away.
+  const done = (patch: Partial<AppData>, result?: unknown): CommandResult => ({
+    data: { ...s, ...patch, ...(patch.shifts ? { shifts: patch.shifts.filter((x) => !(x.training && !x.employeeId)) } : {}) },
+    result,
+  });
 
   switch (cmd.type) {
     case 'setSettings':
@@ -164,7 +173,7 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
       const released: string[] = [];
       const shifts = s.shifts.map((x) => {
         if (x.employeeId !== l.employeeId || !leaveBlocksShift(l, x)) return x;
-        released.push(x.id);
+        if (!x.training) released.push(x.id);
         return { ...x, employeeId: null, locked: false, vacatedBy: { employeeId: l.employeeId, reason: l.type, at: now } };
       });
       const log = released.length
@@ -250,7 +259,7 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
       const vacated: string[] = [];
       const shifts = s.shifts.map((x) => {
         if (x.employeeId !== empId || !leaveBlocksShift(leave, x)) return x;
-        vacated.push(x.id);
+        if (!x.training) vacated.push(x.id);
         return { ...x, employeeId: null, locked: false, vacatedBy: { employeeId: empId, reason: cmd.leaveType, at: now } };
       });
       const days = diffDays(end, shift.date) + 1;
@@ -311,13 +320,63 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     }
     case 'addNote':
       return done({ incidents: [...s.incidents, incident({ date: cmd.date, type: 'note', employeeId: cmd.employeeId, summary: cmd.text })] });
+    case 'addTrainee': {
+      const x = shiftById(cmd.shiftId);
+      const emp = s.employees.find((e) => e.id === cmd.employeeId);
+      if (!x || !emp) return done({});
+      if (x.training) throw new CommandError('Trainees can only shadow a regular shift');
+      if (x.employeeId === emp.id) throw new CommandError(`${emp.name} already works this shift`);
+      const trainee: Shift = {
+        id: uid('sh'),
+        date: x.date,
+        positionId: x.positionId,
+        templateId: x.templateId,
+        start: x.start,
+        end: x.end,
+        breakMinutes: x.breakMinutes,
+        employeeId: emp.id,
+        source: 'manual',
+        locked: true,
+        training: { trainerShiftId: x.id },
+      };
+      const learning = !emp.skills.includes(x.positionId) && !emp.trainingFor?.includes(x.positionId);
+      const employees = learning ? s.employees.map((e) => (e.id === emp.id ? { ...e, trainingFor: [...(e.trainingFor ?? []), x.positionId] } : e)) : s.employees;
+      const trainer = x.employeeId ? name(s, x.employeeId) : x.tempWorker;
+      const log = logIfPublished(x.date, {
+        date: x.date,
+        type: 'training',
+        shiftId: trainee.id,
+        employeeId: emp.id,
+        otherEmployeeId: x.employeeId ?? undefined,
+        summary: `${emp.name} trains on ${where(s, x)}${trainer ? ` with ${trainer}` : ''}`,
+      });
+      return done({ shifts: [...s.shifts, trainee], employees, incidents: [...s.incidents, ...log] }, trainee.id);
+    }
+    case 'completeTraining': {
+      const emp = s.employees.find((e) => e.id === cmd.employeeId);
+      if (!emp) return done({});
+      const hours = s.shifts
+        .filter((x) => x.training && x.employeeId === emp.id && x.positionId === cmd.positionId && x.date <= now.slice(0, 10))
+        .reduce((a, x) => a + shiftHours(x), 0);
+      const employees = s.employees.map((e) =>
+        e.id === emp.id
+          ? { ...e, skills: e.skills.includes(cmd.positionId) ? e.skills : [...e.skills, cmd.positionId], trainingFor: (e.trainingFor ?? []).filter((p) => p !== cmd.positionId) }
+          : e,
+      );
+      const pos = s.positions.find((p) => p.id === cmd.positionId)?.name ?? '?';
+      const log = incident({ date: now.slice(0, 10), type: 'training', employeeId: emp.id, summary: `${emp.name} is now trained for ${pos} (${Math.round(hours * 10) / 10}h of training shifts)` });
+      return done({ employees, incidents: [...s.incidents, log] });
+    }
     case 'deleteIncident':
       return done({ incidents: s.incidents.filter((i) => i.id !== cmd.id) });
 
     case 'importEmployees': {
       const positions = mergeById(s.positions, cmd.newPositions);
       const ids = new Set(positions.map((p) => p.id));
-      const employees = mergeById(s.employees, cmd.employees.map((e) => ({ ...e, skills: e.skills.filter((k) => ids.has(k)) })));
+      const employees = mergeById(
+        s.employees,
+        cmd.employees.map((e) => ({ ...e, skills: e.skills.filter((k) => ids.has(k)), ...(e.trainingFor ? { trainingFor: e.trainingFor.filter((k) => ids.has(k)) } : {}) })),
+      );
       assertUniqueExternalIds(employees, 'employee');
       const added = cmd.employees.filter((e) => !s.employees.some((x) => x.id === e.id)).length;
       const log = incident({
@@ -350,7 +409,7 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
         shifts = s.shifts.map((x) => {
           const l = cmd.leaves.find((lv) => lv.employeeId === x.employeeId && leaveBlocksShift(lv, x));
           if (!l) return x;
-          released++;
+          if (!x.training) released++;
           return { ...x, employeeId: null, locked: false, vacatedBy: { employeeId: l.employeeId, reason: l.type, at: now } };
         });
       }

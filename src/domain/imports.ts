@@ -36,6 +36,7 @@ export const FIELDS: Record<ImportKind, FieldDef[]> = {
     { key: 'maxHoursFortnight', label: 'Max hours / fortnight', hint: 'e.g. 48 for student visas', example: '', aliases: ['max hours fortnight', 'fortnightly max', 'max per fortnight', 'max fortnight hours'] },
     { key: 'maxDaysWeek', label: 'Max days / week', example: 5, aliases: ['max days', 'days per week', 'max days per week', 'dias maximos'] },
     { key: 'positions', label: 'Positions', hint: 'Comma separated; the first one is the main position', example: 'Supervisor, Barista', aliases: ['skills', 'roles', 'role', 'areas', 'area', 'trained positions', 'position', 'job title', 'posiciones', 'posicion', 'cargo'] },
+    { key: 'trainingFor', label: 'In training for', hint: 'Positions being learned, comma separated', example: '', aliases: ['in training', 'training for', 'learning', 'en entrenamiento', 'aprendiendo'] },
     { key: 'availableDays', label: 'Available days', hint: 'e.g. Mon-Fri, or Mon, Wed, Sat', example: 'Mon-Sun', aliases: ['availability', 'days available', 'available', 'disponibilidad', 'dias disponibles'] },
     { key: 'active', label: 'Active', hint: 'Yes / No (also Active / Terminated)', example: 'Yes', aliases: ['status', 'employment status active', 'estado', 'activo'] },
     { key: 'notes', label: 'Notes', example: '', aliases: ['note', 'comments', 'comment', 'notas', 'observaciones'] },
@@ -362,7 +363,7 @@ function diffFields<T extends object>(before: T, after: T, labels: Record<string
 
 const EMPLOYEE_LABELS: Record<string, string> = {
   externalId: 'External ID', name: 'name', email: 'email', phone: 'phone', contractType: 'employment type', contractedHours: 'hours',
-  maxHoursWeek: 'max/week', maxHoursFortnight: 'max/fortnight', maxDaysWeek: 'max days', skills: 'positions', availability: 'availability', active: 'active', notes: 'notes',
+  maxHoursWeek: 'max/week', maxHoursFortnight: 'max/fortnight', maxDaysWeek: 'max days', skills: 'positions', trainingFor: 'in training', availability: 'availability', active: 'active', notes: 'notes',
 };
 
 const DEFAULT_HOURS: Record<ContractType, number> = { full_time: 38, part_time: 20, casual: 0 };
@@ -459,19 +460,26 @@ export function previewEmployees(data: AppData, ctx: Ctx): Preview<Employee> {
     const notes = text(get('notes'));
     if (notes) e.notes = notes;
 
-    const skillsCell = text(get('positions'));
-    if (skillsCell) {
-      const skills: string[] = [];
-      for (const raw of skillsCell.split(/[,;|/\n]+/).map((s) => s.trim()).filter(Boolean)) {
+    const positionIds = (cell: string): string[] => {
+      const ids: string[] = [];
+      for (const raw of cell.split(/[,;|/\n]+/).map((s) => s.trim()).filter(Boolean)) {
         let p = posByKey.get(key(raw)) ?? newPositions.get(key(raw));
         if (!p) {
           p = { id: uid('pos'), name: raw, color: PALETTE[(data.positions.length + newPositions.size + 3) % PALETTE.length], priority: 2, active: true, shifts: [] };
           newPositions.set(key(raw), p);
           warnings.push(`New position "${raw}" will be created`);
         }
-        if (!skills.includes(p.id)) skills.push(p.id);
+        if (!ids.includes(p.id)) ids.push(p.id);
       }
-      e.skills = skills;
+      return ids;
+    };
+    const skillsCell = text(get('positions'));
+    if (skillsCell) e.skills = positionIds(skillsCell);
+    const trainingCell = text(get('trainingFor'));
+    if (trainingCell) {
+      // Already trained in a position = not in training for it.
+      const learning = positionIds(trainingCell).filter((id) => !e.skills.includes(id));
+      e.trainingFor = learning.length ? learning : undefined;
     }
 
     const changes = match ? diffFields(match, e, EMPLOYEE_LABELS) : [];
@@ -479,7 +487,7 @@ export function previewEmployees(data: AppData, ctx: Ctx): Preview<Employee> {
     entries.push({ rows: [n], label, status, item: e, errors, warnings, changes });
   }
   // Only create positions that a valid row actually uses.
-  const used = new Set(entries.filter((r) => r.status === 'new' || r.status === 'update').flatMap((r) => r.item!.skills));
+  const used = new Set(entries.filter((r) => r.status === 'new' || r.status === 'update').flatMap((r) => [...r.item!.skills, ...(r.item!.trainingFor ?? [])]));
   return { entries, newPositions: [...newPositions.values()].filter((p) => used.has(p.id)) };
 }
 
@@ -640,7 +648,7 @@ export function formatDays(days: number[]): string {
 }
 
 const TEMPLATE_FIELDS: Record<ImportKind, string[]> = {
-  employees: ['externalId', 'name', 'email', 'phone', 'contractType', 'contractedHours', 'maxHoursWeek', 'maxHoursFortnight', 'maxDaysWeek', 'positions', 'availableDays', 'active', 'notes'],
+  employees: ['externalId', 'name', 'email', 'phone', 'contractType', 'contractedHours', 'maxHoursWeek', 'maxHoursFortnight', 'maxDaysWeek', 'positions', 'trainingFor', 'availableDays', 'active', 'notes'],
   positions: ['externalId', 'position', 'priority', 'color', 'shiftName', 'start', 'end', 'breakMinutes', 'days', 'headcount'],
   leave: ['externalId', 'employeeExternalId', 'employeeName', 'type', 'start', 'end', 'status', 'note'],
 };
@@ -652,7 +660,7 @@ export function headersFor(kind: ImportKind): string[] {
 export function templateSheet(kind: ImportKind): Sheet {
   const example = TEMPLATE_FIELDS[kind].map((k) => FIELDS[kind].find((f) => f.key === k)!.example ?? '');
   const extra: Record<ImportKind, Cell[][]> = {
-    employees: [['E1002', 'Jack Thompson', 'jack@example.com', '0467 555 666', 'Part time', 20, '', '', 5, 'Barista, Front of House', 'Mon-Fri', 'Yes', '']],
+    employees: [['E1002', 'Jack Thompson', 'jack@example.com', '0467 555 666', 'Part time', 20, '', '', 5, 'Barista, Front of House', 'Supervisor', 'Mon-Fri', 'Yes', '']],
     positions: [['AREA-BAR', 'Barista', 'Critical', '#b45309', 'Mid', '09:00', '15:00', 30, 'Fri, Sat, Sun', 1]],
     leave: [['LR-5522', 'E1002', 'Jack Thompson', 'Personal/Carer’s leave', '27/10/2026', '27/10/2026', 'Approved', 'Sick']],
   };
@@ -697,6 +705,7 @@ export function exportSheet(kind: ImportKind, data: AppData): Sheet {
         e.maxHoursFortnight ?? '',
         e.maxDaysWeek,
         e.skills.map((s) => pos.get(s)?.name).filter(Boolean).join(', '),
+        (e.trainingFor ?? []).map((s) => pos.get(s)?.name).filter(Boolean).join(', '),
         formatDays(e.availability.flatMap((a, i) => (a.available ? [i] : []))),
         e.active ? 'Yes' : 'No',
         e.notes ?? '',

@@ -202,7 +202,8 @@ export function suggestReplacements(data: AppData, shiftId: string): Suggestions
   const moves: MoveOption[] = [];
   const idx = new RosterIndex(data, shifts);
   for (const o of shifts) {
-    if (o.date !== target.date || !o.employeeId || o.id === target.id || exclude.has(o.employeeId)) continue;
+    // Trainees are extra people, not someone covering a position, so they aren't moved.
+    if (o.date !== target.date || !o.employeeId || o.training || o.id === target.id || exclude.has(o.employeeId)) continue;
     const mover = idx.empById.get(o.employeeId);
     if (!mover || !mover.skills.includes(target.positionId)) continue;
     const ev = idx.evaluate(mover, target, 'max', new Set([o.id]));
