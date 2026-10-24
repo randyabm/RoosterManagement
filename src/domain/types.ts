@@ -1,0 +1,149 @@
+export type ContractType = 'full_time' | 'part_time' | 'casual';
+
+/** 0 = Monday … 6 = Sunday (Australian rosters start on Monday). */
+export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+/** ISO date `YYYY-MM-DD`, always interpreted in local time. */
+export type ISODate = string;
+
+/** Time of day `HH:mm`. */
+export type HHmm = string;
+
+export interface DayAvailability {
+  available: boolean;
+  /** Optional window; when empty the employee is available all day. */
+  from?: HHmm;
+  to?: HHmm;
+}
+
+export interface Employee {
+  id: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  color: string;
+  contractType: ContractType;
+  /** Agreed ordinary hours per week (FT normally 38, PT agreed hours, casual 0). */
+  contractedHours: number;
+  /** Custom per-employee overrides. */
+  minHoursWeek?: number;
+  maxHoursWeek?: number;
+  /** E.g. student visa: 48 hours per fortnight. */
+  maxHoursFortnight?: number;
+  maxDaysWeek: number;
+  /** Position ids the employee is trained for. The first one is their main position. */
+  skills: string[];
+  availability: DayAvailability[]; // length 7, index = Weekday
+  active: boolean;
+  notes?: string;
+}
+
+export interface ShiftTemplate {
+  id: string;
+  name: string;
+  start: HHmm;
+  end: HHmm;
+  /** Unpaid break in minutes. */
+  breakMinutes: number;
+  days: Weekday[];
+  /** How many people are needed for this shift. */
+  headcount: number;
+}
+
+/** 1 = critical, 2 = normal, 3 = can be left uncovered if needed. */
+export type PositionPriority = 1 | 2 | 3;
+
+export interface Position {
+  id: string;
+  name: string;
+  color: string;
+  priority: PositionPriority;
+  shifts: ShiftTemplate[];
+  active: boolean;
+}
+
+export interface RecurringAssignment {
+  id: string;
+  employeeId: string;
+  positionId: string;
+  templateId: string;
+  days: Weekday[];
+  from: ISODate;
+  to?: ISODate;
+  note?: string;
+}
+
+export type LeaveType =
+  | 'annual'
+  | 'personal'
+  | 'carers'
+  | 'compassionate'
+  | 'fdv'
+  | 'community_service'
+  | 'long_service'
+  | 'parental'
+  | 'unpaid'
+  | 'unavailable'
+  | 'other';
+
+export interface Leave {
+  id: string;
+  employeeId: string;
+  type: LeaveType;
+  start: ISODate;
+  end: ISODate;
+  /** Partial-day leave (only meaningful when start === end). */
+  from?: HHmm;
+  to?: HHmm;
+  note?: string;
+  createdAt: string;
+}
+
+export type ShiftSource = 'recurring' | 'auto' | 'manual' | 'replacement';
+
+export interface Shift {
+  id: string;
+  date: ISODate;
+  positionId: string;
+  templateId?: string;
+  start: HHmm;
+  end: HHmm;
+  breakMinutes: number;
+  employeeId: string | null;
+  /** Temporary / agency worker covering a shift no employee could take. */
+  tempWorker?: string;
+  source: ShiftSource;
+  /** Locked shifts survive a regeneration of the roster. */
+  locked: boolean;
+  vacatedBy?: { employeeId: string; reason: LeaveType; at: string };
+  note?: string;
+}
+
+export interface Holiday {
+  date: ISODate;
+  name: string;
+  /** When closed, no shifts are generated that day. */
+  closed: boolean;
+}
+
+export interface Settings {
+  businessName: string;
+  /** Any Monday that starts a roster period. Periods repeat every `periodDays`. */
+  periodAnchor: ISODate;
+  periodDays: number;
+  minRestHours: number;
+  maxShiftsPerDay: number;
+  casualDefaultMaxWeek: number;
+  /** When true, FT/PT staff take extra hours (up to their max) before casuals are used. */
+  extraHoursBeforeCasuals: boolean;
+}
+
+export interface AppData {
+  settings: Settings;
+  employees: Employee[];
+  positions: Position[];
+  recurring: RecurringAssignment[];
+  leaves: Leave[];
+  shifts: Shift[];
+  holidays: Holiday[];
+}

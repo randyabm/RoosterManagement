@@ -1,0 +1,406 @@
+import { CalendarDays, ChevronLeft, ChevronRight, Eraser, LayoutGrid, Sparkles, TriangleAlert, Users } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { addDays, fmtDay, fmtHours, fmtShort, inRange, periodStartFor, rangeDays, todayISO } from '../domain/dates';
+import type { GenerationReport } from '../domain/generator';
+import { ISSUE_LABEL, findIssues, type Issue } from '../domain/issues';
+import { RosterIndex, isOk, shiftHours, timeLabel } from '../domain/rules';
+import type { ISODate } from '../domain/types';
+import { ShiftPanel } from '../components/ShiftPanel';
+import { Badge, Button, Modal } from '../components/ui';
+import { useData, useIndex } from '../store/hooks';
+import { useStore } from '../store/useStore';
+import { DayTimeline } from './roster/DayTimeline';
+import { EmployeesGrid } from './roster/EmployeesGrid';
+import { PositionsGrid } from './roster/PositionsGrid';
+
+type Mode = 'positions' | 'employees' | 'day';
+type Range = 'week1' | 'week2' | 'all';
+
+export function RosterView() {
+  const data = useData();
+  const idx = useIndex(data);
+  const today = todayISO();
+  const { periodAnchor, periodDays } = data.settings;
+  const [periodStart, setPeriodStart] = useState(() => periodStartFor(today, periodAnchor, periodDays));
+  const periodEnd = addDays(periodStart, periodDays - 1);
+  const [mode, setMode] = useState<Mode>('positions');
+  const [range, setRange] = useState<Range>(() => (inRange(today, addDays(periodStart, 7), periodEnd) ? 'week2' : 'week1'));
+  const [day, setDay] = useState<ISODate>(() => (inRange(today, periodStart, periodEnd) ? today : periodStart));
+  const [openShift, setOpenShift] = useState<string | null>(null);
+  const [report, setReport] = useState<GenerationReport | null>(null);
+  const [confirmGen, setConfirmGen] = useState(false);
+  const [quick, setQuick] = useState<{ employeeId: string; date: ISODate } | null>(null);
+  const [alertsOpen, setAlertsOpen] = useState(true);
+
+  const allDays = rangeDays(periodStart, periodDays);
+  const days = range === 'all' ? allDays : range === 'week1' ? allDays.slice(0, 7) : allDays.slice(7, 14);
+  const periodShifts = data.shifts.filter((s) => inRange(s.date, periodStart, periodEnd));
+  const issues = useMemo(() => findIssues(data, periodStart), [data, periodStart]);
+  const conflicts = useMemo(() => new Set(issues.filter((i) => i.kind !== 'uncovered' && i.shiftId).map((i) => i.shiftId!)), [issues]);
+  const vacant = periodShifts.filter((s) => !s.employeeId && !s.tempWorker);
+  const hours = periodShifts.reduce((a, s) => a + shiftHours(s), 0);
+
+  const movePeriod = (dir: number) => {
+    const next = addDays(periodStart, dir * periodDays);
+    setPeriodStart(next);
+    setDay(next);
+  };
+
+  const generate = () => {
+    setReport(useStore.getState().generate(periodStart));
+    setConfirmGen(false);
+  };
+
+  return (
+    <div className="flex gap-4">
+      <div className="min-w-0 flex-1 space-y-4">
+        {/* Toolbar */}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center rounded-lg border border-slate-200 bg-white shadow-sm">
+            <button className="p-2 text-slate-500 hover:text-slate-900" onClick={() => movePeriod(-1)} aria-label="Previous period">
+              <ChevronLeft size={18} />
+            </button>
+            <div className="px-2 text-sm font-semibold text-slate-900">
+              {fmtShort(periodStart)} – {fmtShort(periodEnd)}
+            </div>
+            <button className="p-2 text-slate-500 hover:text-slate-900" onClick={() => movePeriod(1)} aria-label="Next period">
+              <ChevronRight size={18} />
+            </button>
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              const ps = periodStartFor(today, periodAnchor, periodDays);
+              setPeriodStart(ps);
+              setDay(today);
+            }}
+          >
+            Today
+          </Button>
+
+          <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm">
+            {(
+              [
+                ['positions', 'Positions', LayoutGrid],
+                ['employees', 'Employees', Users],
+                ['day', 'Day', CalendarDays],
+              ] as const
+            ).map(([m, label, Icon]) => (
+              <button
+                key={m}
+                onClick={() => setMode(m)}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium ${mode === m ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+              >
+                <Icon size={14} /> {label}
+              </button>
+            ))}
+          </div>
+
+          {mode !== 'day' ? (
+            <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm">
+              {(
+                [
+                  ['week1', 'Week 1'],
+                  ['week2', 'Week 2'],
+                  ['all', 'Fortnight'],
+                ] as const
+              ).map(([r, label]) => (
+                <button
+                  key={r}
+                  onClick={() => setRange(r)}
+                  className={`rounded-md px-3 py-1 text-sm font-medium ${range === r ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center rounded-lg border border-slate-200 bg-white shadow-sm">
+              <button className="p-2 text-slate-500 hover:text-slate-900" onClick={() => setDay(addDays(day, -1))} aria-label="Previous day">
+                <ChevronLeft size={16} />
+              </button>
+              <div className="w-28 text-center text-sm font-semibold">{fmtDay(day)}</div>
+              <button className="p-2 text-slate-500 hover:text-slate-900" onClick={() => setDay(addDays(day, 1))} aria-label="Next day">
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
+
+          <div className="ml-auto flex gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (confirm('Delete all shifts in this period?')) useStore.getState().clearPeriod(periodStart, periodEnd);
+              }}
+            >
+              <Eraser size={14} /> Clear
+            </Button>
+            <Button variant="primary" onClick={() => (periodShifts.length ? setConfirmGen(true) : generate())}>
+              <Sparkles size={15} /> {periodShifts.length ? 'Regenerate roster' : 'Generate roster'}
+            </Button>
+          </div>
+        </div>
+
+        {/* Stats */}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <Stat label="Shifts this fortnight" value={String(periodShifts.length)} />
+          <Stat label="Rostered hours" value={fmtHours(hours)} />
+          <Stat label="Vacant" value={String(vacant.length)} tone={vacant.length ? 'red' : 'green'} />
+          <Stat label="Alerts" value={String(issues.filter((i) => i.kind !== 'uncovered').length)} tone={conflicts.size ? 'amber' : 'slate'} />
+        </div>
+
+        {periodShifts.length === 0 && mode !== 'day' ? (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+            <Sparkles className="mx-auto mb-2 text-blue-500" />
+            <p className="text-sm text-slate-600">There is no roster for this fortnight yet.</p>
+            <Button variant="primary" className="mt-3" onClick={generate}>
+              Generate automatically
+            </Button>
+          </div>
+        ) : mode === 'positions' ? (
+          <PositionsGrid
+            data={data}
+            idx={idx}
+            days={days}
+            today={today}
+            conflicts={conflicts}
+            onOpenShift={setOpenShift}
+            onOpenDay={(d) => {
+              setDay(d);
+              setMode('day');
+            }}
+          />
+        ) : mode === 'employees' ? (
+          <EmployeesGrid data={data} idx={idx} days={days} today={today} conflicts={conflicts} onOpenShift={setOpenShift} onEmptyCell={(employeeId, date) => setQuick({ employeeId, date })} />
+        ) : (
+          <DayTimeline data={data} idx={idx} date={day} conflicts={conflicts} onOpenShift={setOpenShift} />
+        )}
+
+        <Legend />
+
+        <details className="rounded-xl border border-slate-200 bg-white xl:hidden" open={issues.some((i) => i.severity === 'high')}>
+          <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold text-slate-900">Alerts ({issues.length})</summary>
+          <AlertList issues={issues} onOpenShift={setOpenShift} />
+        </details>
+      </div>
+
+      {/* Alerts */}
+      <aside className={`hidden shrink-0 xl:block ${alertsOpen ? 'w-80' : 'w-10'}`}>
+        <div className="sticky top-4 rounded-xl border border-slate-200 bg-white">
+          <button className="flex w-full items-center gap-2 border-b border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-900" onClick={() => setAlertsOpen((v) => !v)}>
+            <TriangleAlert size={16} className={issues.length ? 'text-amber-500' : 'text-slate-400'} />
+            {alertsOpen && (
+              <>
+                Alerts <Badge color={issues.some((i) => i.severity === 'high') ? 'red' : 'slate'}>{issues.length}</Badge>
+              </>
+            )}
+          </button>
+          {alertsOpen && <AlertList issues={issues} onOpenShift={setOpenShift} />}
+        </div>
+      </aside>
+
+      {openShift && <ShiftPanel shiftId={openShift} onClose={() => setOpenShift(null)} />}
+      {report && <ReportModal report={report} onClose={() => setReport(null)} />}
+      {confirmGen && (
+        <Modal
+          title="Regenerate roster"
+          onClose={() => setConfirmGen(false)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setConfirmGen(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={generate}>
+                Regenerate
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-slate-600">
+            All shifts from {fmtShort(periodStart)} to {fmtShort(periodEnd)} are recalculated. <b>Locked</b> shifts (manual assignments and replacements) are kept; the rest are reassigned using fixed shifts and the priority
+            Full time → Part time → Casual.
+          </p>
+        </Modal>
+      )}
+      {quick && <QuickAssign {...quick} onClose={() => setQuick(null)} />}
+    </div>
+  );
+}
+
+function Stat({ label, value, tone = 'slate' }: { label: string; value: string; tone?: 'slate' | 'red' | 'green' | 'amber' }) {
+  const c = { slate: 'text-slate-900', red: 'text-red-600', green: 'text-emerald-600', amber: 'text-amber-600' }[tone];
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className={`text-2xl font-semibold ${c}`}>{value}</div>
+    </div>
+  );
+}
+
+function Legend() {
+  return (
+    <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-500">
+      <span className="flex items-center gap-1.5">
+        <span className="h-2 w-6 rounded-full bg-blue-500" /> worked
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-2 w-6 rounded-full bg-blue-300" /> rostered
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-3 w-0.5 bg-slate-700" /> contract hours
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-2 w-6 rounded-full bg-emerald-500" /> contract met
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="h-3 w-6 rounded border-2 border-dashed border-red-300 bg-red-50" /> vacant
+      </span>
+      <span className="flex items-center gap-1.5">
+        <span className="hatched h-3 w-6 rounded border border-slate-200" /> unavailable / not operating
+      </span>
+    </div>
+  );
+}
+
+function AlertList({ issues, onOpenShift }: { issues: Issue[]; onOpenShift: (id: string) => void }) {
+  if (!issues.length) return <p className="p-4 text-sm text-emerald-600">Everything covered, no conflicts ✓</p>;
+  const groups = Object.keys(ISSUE_LABEL) as Issue['kind'][];
+  return (
+    <div className="max-h-[75vh] overflow-y-auto p-2">
+      {groups.map((k) => {
+        const list = issues.filter((i) => i.kind === k);
+        if (!list.length) return null;
+        return (
+          <div key={k} className="mb-2">
+            <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              {ISSUE_LABEL[k]} · {list.length}
+            </div>
+            {list.map((i, n) => (
+              <button
+                key={n}
+                disabled={!i.shiftId}
+                onClick={() => i.shiftId && onOpenShift(i.shiftId)}
+                className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-transparent"
+              >
+                <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${i.severity === 'high' ? 'bg-red-500' : i.severity === 'medium' ? 'bg-amber-500' : 'bg-slate-300'}`} />
+                <span>{i.text}</span>
+              </button>
+            ))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ReportModal({ report, onClose }: { report: GenerationReport; onClose: () => void }) {
+  const data = useData();
+  const name = (id: string) => data.employees.find((e) => e.id === id)?.name ?? id;
+  return (
+    <Modal title="Roster generated" onClose={onClose} footer={<Button variant="primary" onClick={onClose}>View roster</Button>}>
+      <div className="grid grid-cols-3 gap-3 text-center">
+        <div className="rounded-lg bg-slate-50 p-3">
+          <div className="text-2xl font-semibold">{report.totalSlots}</div>
+          <div className="text-xs text-slate-500">shifts</div>
+        </div>
+        <div className="rounded-lg bg-emerald-50 p-3">
+          <div className="text-2xl font-semibold text-emerald-700">{report.filled}</div>
+          <div className="text-xs text-slate-500">covered</div>
+        </div>
+        <div className="rounded-lg bg-red-50 p-3">
+          <div className="text-2xl font-semibold text-red-600">{report.unfilled}</div>
+          <div className="text-xs text-slate-500">vacant</div>
+        </div>
+      </div>
+      <div className="mt-4 space-y-1 text-sm text-slate-600">
+        <div>
+          Assigned: <b>{report.byContract.full_time}</b> Full time · <b>{report.byContract.part_time}</b> Part time · <b>{report.byContract.casual}</b> Casual
+        </div>
+        <div>
+          Fixed shifts applied: <b>{report.recurringApplied}</b> · Locked shifts kept: <b>{report.keptLocked}</b>
+        </div>
+      </div>
+      {report.unfilled > 0 && (
+        <p className="mt-3 rounded-md bg-red-50 p-2 text-xs text-red-700">
+          {report.unfilled} shifts could not be covered with available staff. Open them from the alerts panel to see options, move staff or assign a temp.
+        </p>
+      )}
+      {report.recurringIssues.length > 0 && (
+        <div className="mt-3">
+          <div className="text-xs font-semibold text-slate-700">Fixed shifts that could not be applied</div>
+          <ul className="mt-1 list-disc pl-5 text-xs text-slate-600">
+            {report.recurringIssues.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {report.underTarget.length > 0 && (
+        <div className="mt-3">
+          <div className="text-xs font-semibold text-slate-700">FT/PT below their contract hours</div>
+          <ul className="mt-1 list-disc pl-5 text-xs text-slate-600">
+            {report.underTarget.map((u) => (
+              <li key={u.employeeId + u.weekStart}>
+                {name(u.employeeId)} — week of {fmtShort(u.weekStart)}: {fmtHours(u.hours)} of {fmtHours(u.target)}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Click on an empty cell of the employee grid: vacant shifts that person could take that day. */
+function QuickAssign({ employeeId, date, onClose }: { employeeId: string; date: ISODate; onClose: () => void }) {
+  const data = useData();
+  const emp = data.employees.find((e) => e.id === employeeId)!;
+  const idx = new RosterIndex(data);
+  const pos = new Map(data.positions.map((p) => [p.id, p]));
+  const options = data.shifts
+    .filter((s) => s.date === date && !s.employeeId && !s.tempWorker && emp.skills.includes(s.positionId))
+    .map((s) => ({ s, ev: idx.evaluate(emp, s, 'max') }));
+  return (
+    <Modal title={`${emp.name} · ${fmtDay(date)}`} onClose={onClose}>
+      {options.length === 0 ? (
+        <p className="text-sm text-slate-500">No vacant shifts that day in positions {emp.name.split(' ')[0]} is trained for.</p>
+      ) : (
+        <div className="space-y-2">
+          {options.map(({ s, ev }) => (
+            <div key={s.id} className="flex items-center gap-3 rounded-lg border border-slate-200 p-3">
+              <span className="h-3 w-3 rounded-full" style={{ background: pos.get(s.positionId)?.color }} />
+              <div className="flex-1 text-sm">
+                <div className="font-medium">
+                  {pos.get(s.positionId)?.name} · {timeLabel(s)}
+                </div>
+                {[...ev.hard, ...ev.soft].map((r) => (
+                  <div key={r} className="text-xs text-red-600">
+                    ✕ {r}
+                  </div>
+                ))}
+                {ev.warnings.map((r) => (
+                  <div key={r} className="text-xs text-amber-700">
+                    ⚠ {r}
+                  </div>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                variant={isOk(ev) ? 'primary' : 'secondary'}
+                disabled={ev.hard.length > 0}
+                onClick={() => {
+                  useStore.getState().assign(s.id, emp.id);
+                  onClose();
+                }}
+              >
+                Assign
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}

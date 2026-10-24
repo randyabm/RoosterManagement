@@ -1,0 +1,298 @@
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { WEEKDAY_LONG, fmtHours, mondayOf, todayISO } from '../domain/dates';
+import { CONTRACT_LABEL, CONTRACT_RANK, weeklyMax, weeklyTarget } from '../domain/rules';
+import { PALETTE } from '../domain/seed';
+import type { ContractType, Employee } from '../domain/types';
+import { uid } from '../domain/uid';
+import { LoadBar } from '../components/LoadBar';
+import { Badge, Button, ContractBadge, Empty, Field, Modal, PageHeader } from '../components/ui';
+import { useData, useIndex, weekLoad } from '../store/hooks';
+import { useStore } from '../store/useStore';
+
+const DEFAULT_HOURS: Record<ContractType, number> = { full_time: 38, part_time: 20, casual: 0 };
+
+function blank(n: number): Employee {
+  return {
+    id: uid('emp'),
+    name: '',
+    color: PALETTE[n % PALETTE.length],
+    contractType: 'casual',
+    contractedHours: 0,
+    maxDaysWeek: 5,
+    skills: [],
+    availability: Array.from({ length: 7 }, () => ({ available: true })),
+    active: true,
+  };
+}
+
+export function EmployeesView() {
+  const data = useData();
+  const idx = useIndex(data);
+  const [editing, setEditing] = useState<Employee | null>(null);
+  const [filter, setFilter] = useState<ContractType | 'all'>('all');
+  const pos = new Map(data.positions.map((p) => [p.id, p]));
+  const today = todayISO();
+  const list = data.employees
+    .filter((e) => filter === 'all' || e.contractType === filter)
+    .sort((a, b) => Number(b.active) - Number(a.active) || CONTRACT_RANK[a.contractType] - CONTRACT_RANK[b.contractType] || a.name.localeCompare(b.name));
+
+  return (
+    <div>
+      <PageHeader
+        title="Employees"
+        subtitle="Contract type, hour limits, trained positions and availability."
+        actions={
+          <Button variant="primary" onClick={() => setEditing(blank(data.employees.length))}>
+            <Plus size={15} /> New employee
+          </Button>
+        }
+      />
+      <div className="mb-3 flex gap-1">
+        {(['all', 'full_time', 'part_time', 'casual'] as const).map((f) => (
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            className={`rounded-md px-3 py-1 text-sm font-medium ${filter === f ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-200'}`}
+          >
+            {f === 'all' ? 'All' : CONTRACT_LABEL[f]} ({f === 'all' ? data.employees.length : data.employees.filter((e) => e.contractType === f).length})
+          </button>
+        ))}
+      </div>
+      {list.length === 0 ? (
+        <Empty>No employees yet.</Empty>
+      ) : (
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs text-slate-500">
+              <tr>
+                <th className="px-4 py-2 font-semibold">Name</th>
+                <th className="px-4 py-2 font-semibold">Contract</th>
+                <th className="px-4 py-2 font-semibold">Hours / week</th>
+                <th className="px-4 py-2 font-semibold">Positions</th>
+                <th className="w-56 px-4 py-2 font-semibold">This week</th>
+                <th className="px-4 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((e) => {
+                const ws = mondayOf(today);
+                return (
+                  <tr key={e.id} className={`border-t border-slate-100 ${e.active ? '' : 'opacity-50'}`}>
+                    <td className="px-4 py-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="h-3 w-3 rounded-full" style={{ background: e.color }} />
+                        <div>
+                          <div className="font-medium text-slate-900">{e.name}</div>
+                          <div className="text-xs text-slate-400">{e.phone}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <ContractBadge type={e.contractType} /> {!e.active && <Badge>Inactive</Badge>}
+                    </td>
+                    <td className="px-4 py-2.5 text-xs text-slate-600">
+                      {e.contractType !== 'casual' && <div>Contract {fmtHours(weeklyTarget({ ...data, leaves: [] }, e, ws))}</div>}
+                      <div>Max {fmtHours(weeklyMax({ ...data, leaves: [] }, e, ws))}</div>
+                      {e.maxHoursFortnight != null && <div className="text-amber-700">Max {e.maxHoursFortnight}h / fortnight</div>}
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <div className="flex flex-wrap gap-1">
+                        {e.skills.map((s, i) => (
+                          <span key={s} className="rounded px-1.5 py-0.5 text-[11px] font-medium text-white" style={{ background: pos.get(s)?.color ?? '#94a3b8' }}>
+                            {i === 0 ? '★ ' : ''}
+                            {pos.get(s)?.name ?? '?'}
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="px-4 py-2.5">{e.active && <LoadBar load={weekLoad(data, idx, e, today)} />}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <Button size="sm" variant="ghost" onClick={() => setEditing(structuredClone(e))}>
+                        <Pencil size={14} />
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {editing && <EmployeeForm initial={editing} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function num(v: string): number | undefined {
+  return v === '' ? undefined : Number(v);
+}
+
+function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => void }) {
+  const data = useData();
+  const [e, setE] = useState<Employee>(initial);
+  const exists = data.employees.some((x) => x.id === e.id);
+  const set = (patch: Partial<Employee>) => setE((p) => ({ ...p, ...patch }));
+
+  const toggleSkill = (id: string) => set({ skills: e.skills.includes(id) ? e.skills.filter((s) => s !== id) : [...e.skills, id] });
+  const makeMain = (id: string) => set({ skills: [id, ...e.skills.filter((s) => s !== id)] });
+
+  return (
+    <Modal
+      wide
+      title={exists ? `Edit ${initial.name}` : 'New employee'}
+      onClose={onClose}
+      footer={
+        <>
+          {exists && (
+            <Button
+              variant="danger"
+              className="mr-auto"
+              onClick={() => {
+                if (confirm(`Delete ${e.name}? Their shifts will become vacant.`)) {
+                  useStore.getState().deleteEmployee(e.id);
+                  onClose();
+                }
+              }}
+            >
+              <Trash2 size={14} /> Delete
+            </Button>
+          )}
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!e.name.trim()}
+            onClick={() => {
+              useStore.getState().upsertEmployee({ ...e, name: e.name.trim() });
+              onClose();
+            }}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-5 md:grid-cols-2">
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Details</h3>
+          <div className="flex gap-2">
+            <Field label="Name" className="flex-1">
+              <input value={e.name} onChange={(ev) => set({ name: ev.target.value })} autoFocus />
+            </Field>
+            <Field label="Color">
+              <input type="color" value={e.color} onChange={(ev) => set({ color: ev.target.value })} />
+            </Field>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Phone">
+              <input value={e.phone ?? ''} onChange={(ev) => set({ phone: ev.target.value || undefined })} />
+            </Field>
+            <Field label="Email">
+              <input value={e.email ?? ''} onChange={(ev) => set({ email: ev.target.value || undefined })} />
+            </Field>
+          </div>
+
+          <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Contract & hours</h3>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Contract type">
+              <select
+                value={e.contractType}
+                onChange={(ev) => {
+                  const t = ev.target.value as ContractType;
+                  set({ contractType: t, contractedHours: DEFAULT_HOURS[t] });
+                }}
+              >
+                {Object.entries(CONTRACT_LABEL).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Contracted hours / week" hint={e.contractType === 'casual' ? 'Casual: no guaranteed hours' : undefined}>
+              <input
+                type="number"
+                min={0}
+                step={0.5}
+                disabled={e.contractType === 'casual'}
+                value={e.contractedHours}
+                onChange={(ev) => set({ contractedHours: Number(ev.target.value) || 0 })}
+              />
+            </Field>
+            <Field label="Weekly minimum (custom)" hint="Empty = per contract">
+              <input type="number" min={0} step={0.5} value={e.minHoursWeek ?? ''} onChange={(ev) => set({ minHoursWeek: num(ev.target.value) })} />
+            </Field>
+            <Field label="Weekly maximum (custom)" hint="Empty = default">
+              <input type="number" min={0} step={0.5} value={e.maxHoursWeek ?? ''} onChange={(ev) => set({ maxHoursWeek: num(ev.target.value) })} />
+            </Field>
+            <Field label="Fortnightly maximum" hint="e.g. student visa: 48h">
+              <input type="number" min={0} step={0.5} value={e.maxHoursFortnight ?? ''} onChange={(ev) => set({ maxHoursFortnight: num(ev.target.value) })} />
+            </Field>
+            <Field label="Max days per week">
+              <input type="number" min={1} max={7} value={e.maxDaysWeek} onChange={(ev) => set({ maxDaysWeek: Number(ev.target.value) || 5 })} />
+            </Field>
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={e.active} onChange={(ev) => set({ active: ev.target.checked })} /> Active
+          </label>
+          <Field label="Notes">
+            <textarea rows={2} value={e.notes ?? ''} onChange={(ev) => set({ notes: ev.target.value || undefined })} />
+          </Field>
+        </div>
+
+        <div className="space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Trained positions</h3>
+          {data.positions.length === 0 && <p className="text-xs text-slate-400">Create positions first.</p>}
+          <div className="space-y-1">
+            {data.positions.map((p) => {
+              const on = e.skills.includes(p.id);
+              const main = e.skills[0] === p.id;
+              return (
+                <div key={p.id} className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-slate-50">
+                  <input type="checkbox" checked={on} onChange={() => toggleSkill(p.id)} />
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />
+                  <span className="flex-1 text-sm">{p.name}</span>
+                  {on &&
+                    (main ? (
+                      <Badge color="blue">Main</Badge>
+                    ) : (
+                      <button className="text-[11px] text-slate-400 hover:text-blue-600" onClick={() => makeMain(p.id)}>
+                        Make main
+                      </button>
+                    ))}
+                </div>
+              );
+            })}
+          </div>
+
+          <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Availability</h3>
+          <div className="space-y-1">
+            {WEEKDAY_LONG.map((d, i) => {
+              const a = e.availability[i] ?? { available: false };
+              const upd = (patch: Partial<typeof a>) => set({ availability: e.availability.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
+              return (
+                <div key={d} className="flex items-center gap-2">
+                  <label className="flex w-28 items-center gap-2 text-sm">
+                    <input type="checkbox" checked={a.available} onChange={(ev) => upd({ available: ev.target.checked })} /> {d}
+                  </label>
+                  {a.available ? (
+                    <>
+                      <input type="time" className="w-24" value={a.from ?? ''} onChange={(ev) => upd({ from: ev.target.value || undefined })} />
+                      <span className="text-xs text-slate-400">to</span>
+                      <input type="time" className="w-24" value={a.to ?? ''} onChange={(ev) => upd({ to: ev.target.value || undefined })} />
+                      {!a.from && !a.to && <span className="text-[11px] text-slate-400">all day</span>}
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-400">Unavailable</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
