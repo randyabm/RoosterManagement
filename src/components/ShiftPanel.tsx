@@ -1,8 +1,9 @@
-import { ArrowRightLeft, Lock, LockOpen, Phone, Search, Trash2, TriangleAlert, UserMinus, UserPlus, UserX } from 'lucide-react';
+import { ArrowRightLeft, Clock, History, Lock, LockOpen, LogOut, Phone, Search, Trash2, TriangleAlert, UserMinus, UserPlus, UserX, XCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { fmtDay, fmtHours } from '../domain/dates';
+import { addDays, diffDays, fmtDay, fmtHours } from '../domain/dates';
+import { INCIDENT_LABEL } from '../domain/history';
 import { CATEGORY_LABEL, suggestAdjustments, suggestReplacements, type Candidate } from '../domain/replacement';
-import { LEAVE_INFO, shiftHours, timeLabel } from '../domain/rules';
+import { LEAVE_INFO, shiftHours, sortShifts, timeLabel } from '../domain/rules';
 import type { LeaveType } from '../domain/types';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
@@ -11,13 +12,20 @@ import { Badge, Button, ContractBadge, Drawer, Field } from './ui';
 
 const SOURCE_LABEL = { recurring: 'Fixed shift', auto: 'Auto', manual: 'Manual', replacement: 'Replacement' };
 
-export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () => void }) {
+type Action = 'absence' | 'late_start' | 'early_finish' | 'no_show';
+
+export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string; onClose: () => void; onOpenShift?: (id: string) => void }) {
   const data = useData();
   const idx = useIndex(data);
-  const { assign, setTemp, reportAbsence, applyMove, updateShift, deleteShift } = useStore.getState();
+  const { assign, setTemp, reportAbsence, applyMove, updateShift, deleteShift, changeTimes, reportNoShow } = useStore.getState();
   const shift = data.shifts.find((s) => s.id === shiftId);
-  const [absence, setAbsence] = useState<LeaveType | null>(null);
+  const [action, setAction] = useState<Action | null>(null);
+  const [absence, setAbsence] = useState<LeaveType>('personal');
+  const [until, setUntil] = useState(shift?.date ?? '');
+  const [newTime, setNewTime] = useState('');
+  const [gap, setGap] = useState(false);
   const [note, setNote] = useState('');
+  const [edit, setEdit] = useState(() => ({ start: shift?.start ?? '', end: shift?.end ?? '', breakMinutes: shift?.breakMinutes ?? 0 }));
   const [search, setSearch] = useState(false);
   const [temp, setTempName] = useState('');
   const [showFlexible, setShowFlexible] = useState(false);
@@ -34,6 +42,18 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
   const emp = shift.employeeId ? idx.empById.get(shift.employeeId) : undefined;
   const vacatedBy = shift.vacatedBy ? idx.empById.get(shift.vacatedBy.employeeId) : undefined;
   const hours = shiftHours(shift);
+
+  // Shifts vacated by the same absence report (e.g. 4 days of sick leave).
+  const siblings = shift.vacatedBy
+    ? sortShifts(data.shifts.filter((s) => s.vacatedBy?.employeeId === shift.vacatedBy!.employeeId && s.vacatedBy.at === shift.vacatedBy!.at))
+    : [];
+  const history = data.incidents.filter((i) => i.shiftId === shift.id).sort((a, b) => a.at.localeCompare(b.at));
+  const closeAction = () => {
+    setAction(null);
+    setNote('');
+    setGap(false);
+  };
+  const editChanged = edit.start !== shift.start || edit.end !== shift.end || edit.breakMinutes !== shift.breakMinutes;
 
   const doAssign = (empId: string) => {
     assign(shift.id, empId, vacant ? 'replacement' : 'manual');
@@ -98,10 +118,19 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
                 ))}
               </div>
             )}
-            {absence === null ? (
+            {action === null && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button variant="warning" size="sm" onClick={() => setAbsence('personal')}>
+                <Button variant="warning" size="sm" onClick={() => setAction('absence')}>
                   <UserX size={14} /> Report absence / sick
+                </Button>
+                <Button size="sm" onClick={() => (setNewTime(shift.start), setAction('late_start'))}>
+                  <Clock size={14} /> Late start
+                </Button>
+                <Button size="sm" onClick={() => (setNewTime(shift.end), setAction('early_finish'))}>
+                  <LogOut size={14} /> Left early
+                </Button>
+                <Button size="sm" onClick={() => setAction('no_show')}>
+                  <XCircle size={14} /> No-show
                 </Button>
                 <Button size="sm" onClick={() => setSearch((v) => !v)}>
                   <Search size={14} /> {search ? 'Hide options' : 'Find replacement'}
@@ -110,7 +139,8 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
                   <UserMinus size={14} /> Unassign
                 </Button>
               </div>
-            ) : (
+            )}
+            {action === 'absence' && (
               <div className="mt-3 space-y-2 rounded-md bg-amber-50 p-3">
                 <Field label="Absence type">
                   <select value={absence} onChange={(e) => setAbsence(e.target.value as LeaveType)}>
@@ -121,22 +151,91 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
                     ))}
                   </select>
                 </Field>
+                <Field label="Last day of absence" hint={`${diffDays(until || shift.date, shift.date) + 1} day(s) — every shift of ${emp.name.split(' ')[0]} in this range is released`}>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input type="date" min={shift.date} value={until} onChange={(e) => setUntil(e.target.value || shift.date)} />
+                    {[1, 2, 3, 4, 5].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setUntil(addDays(shift.date, n - 1))}
+                        className={`rounded px-2 py-1 text-xs font-medium ${diffDays(until || shift.date, shift.date) + 1 === n ? 'bg-amber-500 text-white' : 'bg-white text-slate-600 hover:bg-amber-100'}`}
+                      >
+                        {n}d
+                      </button>
+                    ))}
+                  </div>
+                </Field>
                 <Field label="Note (optional)">
-                  <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. called in at 5:30am" />
+                  <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. called in at 5:30am, medical certificate to follow" />
                 </Field>
                 <div className="flex gap-2">
                   <Button
                     variant="warning"
                     size="sm"
                     onClick={() => {
-                      reportAbsence(shift.id, absence, note || undefined);
-                      setAbsence(null);
-                      setNote('');
+                      reportAbsence(shift.id, absence, note || undefined, until);
+                      closeAction();
                     }}
                   >
                     Record & find replacement
                   </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setAbsence(null)}>
+                  <Button size="sm" variant="ghost" onClick={closeAction}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+            {(action === 'late_start' || action === 'early_finish') && (
+              <div className="mt-3 space-y-2 rounded-md bg-slate-50 p-3">
+                <Field label={action === 'late_start' ? 'Actual start time' : 'Actual finish time'}>
+                  <input type="time" value={newTime} onChange={(e) => setNewTime(e.target.value)} />
+                </Field>
+                <label className="flex items-center gap-2 text-xs text-slate-600">
+                  <input type="checkbox" checked={gap} onChange={(e) => setGap(e.target.checked)} />
+                  Add an uncovered shift for the missing time ({action === 'late_start' ? `${shift.start}–${newTime}` : `${newTime}–${shift.end}`}) to find cover
+                </label>
+                <Field label="Note (optional)">
+                  <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. covering for Jack, can only start at 7" />
+                </Field>
+                <div className="flex gap-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!newTime || (action === 'late_start' ? newTime === shift.start : newTime === shift.end)}
+                    onClick={() => {
+                      const times = action === 'late_start' ? { start: newTime, end: shift.end } : { start: shift.start, end: newTime };
+                      changeTimes(shift.id, { ...times, breakMinutes: shift.breakMinutes }, action, note || undefined, gap);
+                      setEdit({ ...times, breakMinutes: shift.breakMinutes });
+                      closeAction();
+                    }}
+                  >
+                    Record
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={closeAction}>
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+            {action === 'no_show' && (
+              <div className="mt-3 space-y-2 rounded-md bg-red-50 p-3">
+                <p className="text-xs text-red-800">{emp.name} will be removed from this shift and it will show as vacant so you can find cover.</p>
+                <Field label="Note (optional)">
+                  <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. not answering the phone" />
+                </Field>
+                <div className="flex gap-2">
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      reportNoShow(shift.id, note || undefined);
+                      closeAction();
+                    }}
+                  >
+                    Record no-show
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={closeAction}>
                     Cancel
                   </Button>
                 </div>
@@ -153,6 +252,32 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
                 {vacatedBy.name} — {LEAVE_INFO[shift.vacatedBy.reason].label}
               </div>
             )}
+          </section>
+        )}
+
+        {siblings.length > 1 && (
+          <section className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-800">Same absence · {siblings.length} shifts</div>
+            <div className="space-y-1">
+              {siblings.map((x) => {
+                const p = data.positions.find((pp) => pp.id === x.positionId);
+                const cover = x.employeeId ? idx.empById.get(x.employeeId)?.name : x.tempWorker ? `Temp: ${x.tempWorker}` : null;
+                return (
+                  <div key={x.id} className={`flex items-center gap-2 rounded px-2 py-1 text-xs ${x.id === shift.id ? 'bg-white font-semibold' : ''}`}>
+                    <span className="w-24 shrink-0">{fmtDay(x.date)}</span>
+                    <span className="flex-1 truncate">
+                      {p?.name} {timeLabel(x)}
+                    </span>
+                    {cover ? <Badge color="green">{cover}</Badge> : <Badge color="red">Vacant</Badge>}
+                    {x.id !== shift.id && onOpenShift && (
+                      <Button size="sm" variant="ghost" onClick={() => onOpenShift(x.id)}>
+                        Open
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </section>
         )}
 
@@ -240,15 +365,25 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Edit shift</div>
           <div className="grid grid-cols-3 gap-2">
             <Field label="Start">
-              <input type="time" value={shift.start} onChange={(e) => updateShift(shift.id, { start: e.target.value, locked: true })} />
+              <input type="time" value={edit.start} onChange={(e) => setEdit({ ...edit, start: e.target.value })} />
             </Field>
             <Field label="End">
-              <input type="time" value={shift.end} onChange={(e) => updateShift(shift.id, { end: e.target.value, locked: true })} />
+              <input type="time" value={edit.end} onChange={(e) => setEdit({ ...edit, end: e.target.value })} />
             </Field>
             <Field label="Break (min)">
-              <input type="number" min={0} step={5} value={shift.breakMinutes} onChange={(e) => updateShift(shift.id, { breakMinutes: Number(e.target.value) || 0, locked: true })} />
+              <input type="number" min={0} step={5} value={edit.breakMinutes} onChange={(e) => setEdit({ ...edit, breakMinutes: Number(e.target.value) || 0 })} />
             </Field>
           </div>
+          {editChanged && (
+            <div className="mt-2 flex gap-2">
+              <Button size="sm" variant="primary" disabled={!edit.start || !edit.end} onClick={() => changeTimes(shift.id, edit, 'time_change')}>
+                Save times
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setEdit({ start: shift.start, end: shift.end, breakMinutes: shift.breakMinutes })}>
+                Undo
+              </Button>
+            </div>
+          )}
           <Field label="Note" className="mt-2">
             <input value={shift.note ?? ''} onChange={(e) => updateShift(shift.id, { note: e.target.value || undefined })} />
           </Field>
@@ -264,6 +399,26 @@ export function ShiftPanel({ shiftId, onClose }: { shiftId: string; onClose: () 
             <Trash2 size={14} /> Delete shift
           </Button>
         </section>
+
+        {history.length > 0 && (
+          <section className="border-t border-slate-200 pt-4">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <History size={13} /> Incident history
+            </div>
+            <ol className="space-y-2 border-l-2 border-slate-200 pl-3">
+              {history.map((i) => (
+                <li key={i.id} className="text-xs">
+                  <div className="text-slate-400">
+                    {new Date(i.at).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })} · {INCIDENT_LABEL[i.type]}
+                    {i.recordedBy ? ` · ${i.recordedBy}` : ''}
+                  </div>
+                  <div className="text-slate-700">{i.summary}</div>
+                  {i.note && <div className="italic text-slate-500">“{i.note}”</div>}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
       </div>
     </Drawer>
   );

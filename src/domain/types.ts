@@ -157,7 +157,52 @@ export interface Settings {
   extraHoursBeforeCasuals: boolean;
   /** 0 = no limit. */
   maxConsecutiveDays: number;
+  /** Name stamped on incidents and published rosters recorded from this browser. */
+  currentUser?: string;
   contractRules: Record<ContractType, ContractRule>;
+}
+
+export type IncidentType =
+  | 'absence'
+  | 'cover'
+  | 'reassign'
+  | 'unassign'
+  | 'late_start'
+  | 'early_finish'
+  | 'time_change'
+  | 'no_show'
+  | 'temp'
+  | 'shift_added'
+  | 'shift_removed'
+  | 'roster'
+  | 'note';
+
+/** One entry of the log of everything that happened while a roster was running. */
+export interface Incident {
+  id: string;
+  /** When it was recorded. */
+  at: string;
+  /** Roster day it refers to. */
+  date: ISODate;
+  type: IncidentType;
+  employeeId?: string;
+  /** E.g. the person who was absent when someone covers. */
+  otherEmployeeId?: string;
+  shiftId?: string;
+  summary: string;
+  note?: string;
+  recordedBy?: string;
+}
+
+/** Snapshot of a period's roster when it was published: the plan to compare execution against. */
+export interface RosterVersion {
+  id: string;
+  periodStart: ISODate;
+  version: number;
+  publishedAt: string;
+  publishedBy?: string;
+  note?: string;
+  shifts: Shift[];
 }
 
 export interface AppData {
@@ -168,4 +213,6 @@ export interface AppData {
   leaves: Leave[];
   shifts: Shift[];
   holidays: Holiday[];
+  incidents: Incident[];
+  versions: RosterVersion[];
 }

@@ -1,7 +1,8 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Eraser, LayoutGrid, Sparkles, TriangleAlert, Users } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Eraser, GitCompare, LayoutGrid, Send, Sparkles, TriangleAlert, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { addDays, fmtDay, fmtHours, fmtShort, inRange, periodStartFor, rangeDays, todayISO } from '../domain/dates';
 import type { GenerationReport } from '../domain/generator';
+import { latestVersion } from '../domain/history';
 import { ISSUE_LABEL, findIssues, type Issue } from '../domain/issues';
 import { RosterIndex, isOk, shiftHours, timeLabel } from '../domain/rules';
 import type { ISODate } from '../domain/types';
@@ -9,11 +10,12 @@ import { ShiftPanel } from '../components/ShiftPanel';
 import { Badge, Button, Modal } from '../components/ui';
 import { useData, useIndex } from '../store/hooks';
 import { useStore } from '../store/useStore';
+import { useUi } from '../store/ui';
+import { PlanVsActual } from './roster/PlanVsActual';
 import { DayTimeline } from './roster/DayTimeline';
 import { EmployeesGrid } from './roster/EmployeesGrid';
 import { PositionsGrid } from './roster/PositionsGrid';
 
-type Mode = 'positions' | 'employees' | 'day';
 type Range = 'week1' | 'week2' | 'all';
 
 export function RosterView() {
@@ -21,9 +23,15 @@ export function RosterView() {
   const idx = useIndex(data);
   const today = todayISO();
   const { periodAnchor, periodDays } = data.settings;
-  const [periodStart, setPeriodStart] = useState(() => periodStartFor(today, periodAnchor, periodDays));
+  const uiPeriod = useUi((u) => u.periodStart);
+  const setPeriodStart = useUi((u) => u.setPeriod);
+  const mode = useUi((u) => u.rosterMode);
+  const setMode = useUi((u) => u.setRosterMode);
+  const periodStart = uiPeriod ?? periodStartFor(today, periodAnchor, periodDays);
   const periodEnd = addDays(periodStart, periodDays - 1);
-  const [mode, setMode] = useState<Mode>('positions');
+  const published = latestVersion(data, periodStart);
+  const [publishing, setPublishing] = useState(false);
+  const [publishNote, setPublishNote] = useState('');
   const [range, setRange] = useState<Range>(() => (inRange(today, addDays(periodStart, 7), periodEnd) ? 'week2' : 'week1'));
   const [day, setDay] = useState<ISODate>(() => (inRange(today, periodStart, periodEnd) ? today : periodStart));
   const [openShift, setOpenShift] = useState<string | null>(null);
@@ -85,6 +93,7 @@ export function RosterView() {
                 ['positions', 'Positions', LayoutGrid],
                 ['employees', 'Employees', Users],
                 ['day', 'Day', CalendarDays],
+                ['compare', 'Plan vs actual', GitCompare],
               ] as const
             ).map(([m, label, Icon]) => (
               <button
@@ -97,7 +106,7 @@ export function RosterView() {
             ))}
           </div>
 
-          {mode !== 'day' ? (
+          {mode === 'compare' ? null : mode !== 'day' ? (
             <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-sm">
               {(
                 [
@@ -137,6 +146,22 @@ export function RosterView() {
             >
               <Eraser size={14} /> Clear
             </Button>
+            {published ? (
+              <Badge color="green" className="self-center">
+                Published v{published.version} · {new Date(published.publishedAt).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+              </Badge>
+            ) : (
+              periodShifts.length > 0 && (
+                <Badge color="amber" className="self-center">
+                  Draft
+                </Badge>
+              )
+            )}
+            {periodShifts.length > 0 && (
+              <Button onClick={() => setPublishing(true)}>
+                <Send size={14} /> {published ? 'Publish new version' : 'Publish'}
+              </Button>
+            )}
             <Button variant="primary" onClick={() => (periodShifts.length ? setConfirmGen(true) : generate())}>
               <Sparkles size={15} /> {periodShifts.length ? 'Regenerate roster' : 'Generate roster'}
             </Button>
@@ -151,7 +176,9 @@ export function RosterView() {
           <Stat label="Alerts" value={String(issues.filter((i) => i.kind !== 'uncovered').length)} tone={conflicts.size ? 'amber' : 'slate'} />
         </div>
 
-        {periodShifts.length === 0 && mode !== 'day' ? (
+        {mode === 'compare' ? (
+          <PlanVsActual data={data} periodStart={periodStart} onOpenShift={setOpenShift} onPublish={() => setPublishing(true)} />
+        ) : periodShifts.length === 0 && mode !== 'day' ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
             <Sparkles className="mx-auto mb-2 text-blue-500" />
             <p className="text-sm text-slate-600">There is no roster for this fortnight yet.</p>
@@ -201,7 +228,40 @@ export function RosterView() {
         </div>
       </aside>
 
-      {openShift && <ShiftPanel shiftId={openShift} onClose={() => setOpenShift(null)} />}
+      {openShift && <ShiftPanel key={openShift} shiftId={openShift} onClose={() => setOpenShift(null)} onOpenShift={setOpenShift} />}
+      {publishing && (
+        <Modal
+          title={published ? `Publish version ${published.version + 1}` : 'Publish roster'}
+          onClose={() => setPublishing(false)}
+          footer={
+            <>
+              <Button variant="ghost" onClick={() => setPublishing(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  useStore.getState().publish(periodStart, publishNote || undefined);
+                  setPublishing(false);
+                  setPublishNote('');
+                }}
+              >
+                <Send size={14} /> Publish
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-slate-600">
+            Saves the roster for {fmtShort(periodStart)} – {fmtShort(periodEnd)} as the <b>plan</b>. From then on, every change (absences, covers, late starts,
+            reassignments…) is recorded in the incident log and compared against this plan in <b>Plan vs actual</b>.
+          </p>
+          {published && <p className="mt-2 text-xs text-amber-700">Version {published.version} stays in the history; comparisons will use the new version by default.</p>}
+          <label className="mt-3 flex flex-col gap-1">
+            <span className="text-xs font-medium text-slate-600">Note (optional)</span>
+            <input value={publishNote} onChange={(e) => setPublishNote(e.target.value)} placeholder="e.g. sent to staff by email" />
+          </label>
+        </Modal>
+      )}
       {report && <ReportModal report={report} onClose={() => setReport(null)} />}
       {confirmGen && (
         <Modal
@@ -222,6 +282,11 @@ export function RosterView() {
             All shifts from {fmtShort(periodStart)} to {fmtShort(periodEnd)} are recalculated. <b>Locked</b> shifts (manual assignments and replacements) are kept; the rest are reassigned using fixed shifts and the priority
             Full time → Part time → Casual.
           </p>
+          {published && (
+            <p className="mt-2 rounded-md bg-amber-50 p-2 text-xs text-amber-800">
+              This period is already published. Regenerating changes the executed roster and will show up as changes in Plan vs actual.
+            </p>
+          )}
         </Modal>
       )}
       {quick && <QuickAssign {...quick} onClose={() => setQuick(null)} />}

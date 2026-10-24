@@ -102,6 +102,8 @@ export function emptyData(): AppData {
     leaves: [],
     shifts: [],
     holidays: [],
+    incidents: [],
+    versions: [],
   };
 }
 
@@ -134,5 +136,11 @@ export function demoData(): AppData {
     ],
   };
   data.shifts = generateRoster(data, ps).shifts;
+  // The current fortnight starts out published, so changes from now on are tracked as incidents.
+  const end = addDays(ps, 13);
+  data.versions = [
+    { id: 'ver_demo', periodStart: ps, version: 1, publishedAt: `${ps}T08:00:00.000Z`, publishedBy: 'Demo', shifts: data.shifts.filter((s) => s.date >= ps && s.date <= end).map((s) => ({ ...s })) },
+  ];
+  data.incidents = [{ id: 'inc_demo', at: `${ps}T08:00:00.000Z`, date: ps, type: 'roster', summary: 'Roster published (version 1)', recordedBy: 'Demo' }];
   return data;
 }

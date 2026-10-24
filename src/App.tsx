@@ -1,8 +1,11 @@
-import { Briefcase, CalendarClock, CalendarRange, Plane, Repeat, Settings as SettingsIcon, Users } from 'lucide-react';
-import { useMemo, useState, type ComponentType } from 'react';
+import { Briefcase, CalendarClock, CalendarRange, ClipboardList, History, Plane, Repeat, Settings as SettingsIcon, Users } from 'lucide-react';
+import { useMemo, type ComponentType } from 'react';
 import { periodStartFor, todayISO } from './domain/dates';
 import { findIssues } from './domain/issues';
 import { useData } from './store/hooks';
+import { useUi, type View } from './store/ui';
+import { HistoryView } from './views/HistoryView';
+import { LogView } from './views/LogView';
 import { EmployeesView } from './views/EmployeesView';
 import { LeaveView } from './views/LeaveView';
 import { PositionsView } from './views/PositionsView';
@@ -10,10 +13,10 @@ import { RecurringView } from './views/RecurringView';
 import { RosterView } from './views/RosterView';
 import { SettingsView } from './views/SettingsView';
 
-type View = 'roster' | 'employees' | 'positions' | 'recurring' | 'leave' | 'settings';
-
 const NAV: { id: View; label: string; icon: ComponentType<{ size?: number }> }[] = [
   { id: 'roster', label: 'Roster', icon: CalendarRange },
+  { id: 'log', label: 'Incident log', icon: ClipboardList },
+  { id: 'history', label: 'History', icon: History },
   { id: 'employees', label: 'Employees', icon: Users },
   { id: 'positions', label: 'Positions', icon: Briefcase },
   { id: 'recurring', label: 'Fixed shifts', icon: Repeat },
@@ -22,7 +25,8 @@ const NAV: { id: View; label: string; icon: ComponentType<{ size?: number }> }[]
 ];
 
 export default function App() {
-  const [view, setView] = useState<View>('roster');
+  const view = useUi((u) => u.view);
+  const setView = useUi((u) => u.setView);
   const data = useData();
   const uncovered = useMemo(() => {
     const ps = periodStartFor(todayISO(), data.settings.periodAnchor, data.settings.periodDays);
@@ -61,6 +65,8 @@ export default function App() {
       </nav>
       <main className="min-w-0 flex-1 p-4 md:p-6">
         {view === 'roster' && <RosterView />}
+        {view === 'log' && <LogView />}
+        {view === 'history' && <HistoryView />}
         {view === 'employees' && <EmployeesView />}
         {view === 'positions' && <PositionsView />}
         {view === 'recurring' && <RecurringView />}

@@ -43,6 +43,9 @@ export function SettingsView() {
           <Field label="Business name">
             <input value={s.businessName} onChange={(e) => setSettings({ businessName: e.target.value })} />
           </Field>
+          <Field label="Your name" hint="Saved on incidents and published rosters recorded from this browser">
+            <input value={s.currentUser ?? ''} onChange={(e) => setSettings({ currentUser: e.target.value || undefined })} />
+          </Field>
           <Field label="Period start (a Monday)" hint="Rosters are generated every 14 days from this date">
             <input
               type="date"
