@@ -10,6 +10,7 @@ import { LoadBar } from '../components/LoadBar';
 import { Badge, Button, ContractBadge, Empty, Field, Modal, PageHeader } from '../components/ui';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
+import { useCan } from '../store/auth';
 
 const DEFAULT_HOURS: Record<ContractType, number> = { full_time: 38, part_time: 20, casual: 0 };
 
@@ -29,6 +30,7 @@ function blank(n: number): Employee {
 
 export function EmployeesView() {
   const data = useData();
+  const can = useCan();
   const idx = useIndex(data);
   const [editing, setEditing] = useState<Employee | null>(null);
   const [filter, setFilter] = useState<ContractType | 'all'>('all');
@@ -46,9 +48,11 @@ export function EmployeesView() {
         actions={
           <>
             <ImportExportButtons kind="employees" />
-            <Button variant="primary" onClick={() => setEditing(blank(data.employees.length))}>
-              <Plus size={15} /> New employee
-            </Button>
+            {can('upsertEmployee') && (
+              <Button variant="primary" onClick={() => setEditing(blank(data.employees.length))}>
+                <Plus size={15} /> New employee
+              </Button>
+            )}
           </>
         }
       />
@@ -123,9 +127,11 @@ export function EmployeesView() {
                     </td>
                     <td className="px-4 py-2.5">{e.active && <LoadBar load={weekLoad(data, idx, e, today)} />}</td>
                     <td className="px-4 py-2.5 text-right">
-                      <Button size="sm" variant="ghost" onClick={() => setEditing(structuredClone(e))}>
-                        <Pencil size={14} />
-                      </Button>
+                      {can('upsertEmployee') && (
+                        <Button size="sm" variant="ghost" onClick={() => setEditing(structuredClone(e))}>
+                          <Pencil size={14} />
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 );

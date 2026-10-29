@@ -102,6 +102,79 @@ describe.skipIf(!url)('API', () => {
     expect(r.body.error).toMatch(/External ID "e-1" is used by more than one employee/);
   });
 
+  it('lets supervisors handle absences but no administrative tasks', async () => {
+    expect((await call('POST', '/api/users', 'admin', { name: 'Sam', email: 'sam@example.test', role: 'supervisor', password: 'test-password-4' })).status).toBe(200);
+    sid.supervisor = (await call('POST', '/api/auth/login', undefined, { email: 'sam@example.test', password: 'test-password-4' })).cookie!;
+    const state = (await call('GET', '/api/state', 'supervisor')).body.data;
+    expect(state.employees.length).toBeGreaterThan(1);
+    const shift = state.shifts.find((x: { employeeId: string | null; date: string }) => x.employeeId && x.date === '2026-11-03');
+    const r = await command('supervisor', { type: 'reportAbsence', shiftId: shift.id, leaveType: 'personal' });
+    expect(r.status).toBe(200);
+    const other = state.employees.find((e: { id: string; skills: string[] }) => e.id !== shift.employeeId && e.skills.includes(shift.positionId));
+    expect((await command('supervisor', { type: 'assign', shiftId: shift.id, employeeId: other.id })).status).toBe(200);
+    for (const forbidden of [
+      { type: 'generate', periodStart: '2026-11-02' },
+      { type: 'publish', periodStart: '2026-11-02' },
+      { type: 'deleteShift', id: shift.id },
+      { type: 'upsertEmployee', employee: state.employees[0] },
+      { type: 'setHolidays', holidays: [] },
+      { type: 'deleteIncident', id: 'x' },
+    ])
+      expect((await command('supervisor', forbidden)).status).toBe(403);
+    expect((await call('GET', '/api/users', 'supervisor')).status).toBe(403);
+  });
+
+  it('shows employees only their own records and lets them report sick with a certificate', async () => {
+    const all = (await call('GET', '/api/state', 'admin')).body.data;
+    const me = all.shifts.find((x: { employeeId: string | null; date: string }) => x.employeeId && x.date === '2026-11-05').employeeId as string;
+    expect((await call('POST', '/api/users', 'admin', { name: 'Emp', email: 'emp@example.test', role: 'employee', password: 'test-password-5' })).status).toBe(400);
+    expect((await call('POST', '/api/users', 'admin', { name: 'Emp', email: 'emp@example.test', role: 'employee', password: 'test-password-5', employeeId: me })).status).toBe(200);
+    const dup = await call('POST', '/api/users', 'admin', { name: 'Emp2', email: 'emp2@example.test', role: 'employee', password: 'test-password-5', employeeId: me });
+    expect(dup.status).toBe(409);
+    expect(dup.body.error).toMatch(/already has an account/);
+    const login = await call('POST', '/api/auth/login', undefined, { email: 'emp@example.test', password: 'test-password-5' });
+    expect(login.body.user).toMatchObject({ role: 'employee', employeeId: me });
+    sid.employee = login.cookie!;
+
+    const mine = (await call('GET', '/api/state', 'employee')).body.data;
+    expect(mine.employees.map((e: { id: string }) => e.id)).toEqual([me]);
+    expect(mine.shifts.length).toBeGreaterThan(0);
+    expect(mine.shifts.every((x: { employeeId: string }) => x.employeeId === me)).toBe(true);
+    expect(mine.versions).toEqual([]);
+    expect((await command('employee', { type: 'addNote', date: '2026-11-05', text: 'x' })).status).toBe(403);
+
+    // Upload a certificate, then report two days sick with it.
+    const pdf = Buffer.from('%PDF-1.4 test certificate').toString('base64');
+    expect((await call('POST', '/api/attachments', 'employee', { name: 'x.exe', type: 'application/x-msdownload', data: pdf })).status).toBe(400);
+    const up = await call('POST', '/api/attachments', 'employee', { name: 'certificate.pdf', type: 'application/pdf', data: pdf });
+    expect(up.status).toBe(200);
+    const r = await command('employee', { type: 'reportSick', employeeId: 'someone-else', from: '2026-11-05', to: '2026-11-06', attachments: [{ id: up.body.id, name: 'renamed.pdf', type: 'text/html', size: 1 }] });
+    expect(r.status).toBe(200);
+    const leave = r.body.patch.upserts.leaves[0];
+    expect(leave).toMatchObject({ employeeId: me, type: 'personal', start: '2026-11-05', end: '2026-11-06', certificateRequired: true, reportedBy: 'Emp' });
+    expect(leave.attachments[0]).toMatchObject({ id: up.body.id, name: 'certificate.pdf', type: 'application/pdf', uploadedBy: 'Emp' });
+    // The released shifts are no longer theirs, so the patch removes them from the employee's view.
+    expect(r.body.patch.deletes.shifts.length).toBe(r.body.result.vacated.length);
+    expect(r.body.result.vacated.length).toBeGreaterThan(0);
+
+    const doc = await app.inject({ method: 'GET', url: `/api/attachments/${up.body.id}`, cookies: { sid: sid.employee } });
+    expect(doc.statusCode).toBe(200);
+    expect(doc.headers['content-type']).toBe('application/pdf');
+    expect((await app.inject({ method: 'GET', url: `/api/attachments/${up.body.id}`, cookies: { sid: sid.supervisor } })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: `/api/attachments/${up.body.id}`, cookies: { sid: sid.manager } })).statusCode).toBe(200);
+
+    // Someone else's document can't be seen or attached.
+    const other = await call('POST', '/api/attachments', 'supervisor', { name: 'note.pdf', type: 'application/pdf', data: pdf });
+    expect((await app.inject({ method: 'GET', url: `/api/attachments/${other.body.id}`, cookies: { sid: sid.employee } })).statusCode).toBe(404);
+    expect((await command('employee', { type: 'attachToLeave', leaveId: leave.id, attachments: [{ id: other.body.id }] })).status).toBe(400);
+    // Once a supervisor attaches it to the employee's leave, they can open it.
+    expect((await command('supervisor', { type: 'attachToLeave', leaveId: leave.id, attachments: [{ id: other.body.id }] })).status).toBe(200);
+    expect((await app.inject({ method: 'GET', url: `/api/attachments/${other.body.id}`, cookies: { sid: sid.employee } })).statusCode).toBe(200);
+    // And nobody else's leave is reachable.
+    const foreign = all.leaves.find((l: { employeeId: string }) => l.employeeId !== me);
+    if (foreign) expect((await command('employee', { type: 'attachToLeave', leaveId: foreign.id, attachments: [{ id: up.body.id }] })).status).toBe(400);
+  });
+
   it('serialises concurrent commands', async () => {
     const before = (await call('GET', '/api/state', 'admin')).body;
     const n = before.data.incidents.length;

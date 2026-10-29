@@ -7,6 +7,7 @@ import { useData } from './store/hooks';
 import { subscribeToChanges, useStore } from './store/useStore';
 import { AuthScreen } from './views/AuthScreen';
 import { useUi, type View } from './store/ui';
+import { EmployeePortal } from './views/EmployeePortal';
 import { HistoryView } from './views/HistoryView';
 import { HolidaysView } from './views/HolidaysView';
 import { PlanningView } from './views/PlanningView';
@@ -17,6 +18,9 @@ import { PositionsView } from './views/PositionsView';
 import { RecurringView } from './views/RecurringView';
 import { RosterView } from './views/RosterView';
 import { SettingsView } from './views/SettingsView';
+
+/** Pages for planning and setting up rosters; supervisors only run the day, so they don't see them. */
+const PLANNING_ONLY: View[] = ['planning', 'positions', 'recurring'];
 
 const NAV: { id: View; label: string; icon: ComponentType<{ size?: number }> }[] = [
   { id: 'roster', label: 'Roster', icon: CalendarRange },
@@ -48,11 +52,14 @@ export default function App() {
 
   if (status !== 'ready' || !user) return <AuthScreen />;
   if (!loaded) return <div className="flex h-full items-center justify-center text-sm text-slate-500">Loading roster…</div>;
+  if (user.role === 'employee') return <EmployeePortal user={user} />;
   return <Shell user={user} />;
 }
 
 function Shell({ user }: { user: User }) {
-  const view = useUi((u) => u.view);
+  const current = useUi((u) => u.view);
+  const nav = NAV.filter((n) => user.role !== 'supervisor' || !PLANNING_ONLY.includes(n.id));
+  const view = nav.some((n) => n.id === current) ? current : 'roster';
   const setView = useUi((u) => u.setView);
   const collapsed = useUi((u) => u.navCollapsed);
   // Labels only show on wide screens, and never while the navigation is collapsed.
@@ -74,7 +81,7 @@ function Shell({ user }: { user: User }) {
           </div>
         </div>
         <div className="flex flex-1 flex-col gap-0.5 px-2">
-          {NAV.map(({ id, label, icon: Icon }) => (
+          {nav.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               onClick={() => setView(id)}

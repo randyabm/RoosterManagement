@@ -1,14 +1,40 @@
 import { KeyRound, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { ROLE_INFO, ROLE_LABEL, ROLES } from '../domain/permissions';
+import type { Employee } from '../domain/types';
 import { useAuth, type Role, type User } from '../store/auth';
+import { useData } from '../store/hooks';
 import { Badge, Button, Field, Modal } from '../components/ui';
 
-const ROLE_INFO: Record<Role, string> = {
-  admin: 'Everything, including settings, users and importing/clearing data',
-  manager: 'Builds rosters, records incidents, manages staff, positions and leave',
-  viewer: 'Read only',
-};
+function RoleOptions() {
+  return (
+    <>
+      {ROLES.map((r) => (
+        <option key={r} value={r}>
+          {ROLE_LABEL[r]}
+        </option>
+      ))}
+    </>
+  );
+}
+
+/** Employee records that don't have an account yet (plus the one already linked to this user). */
+function EmployeeOptions({ employees, users, current }: { employees: Employee[]; users: User[]; current?: string | null }) {
+  const taken = new Set(users.map((u) => u.employeeId).filter((id) => id && id !== current));
+  return (
+    <>
+      <option value="">— Choose employee —</option>
+      {employees
+        .filter((e) => e.active && !taken.has(e.id))
+        .map((e) => (
+          <option key={e.id} value={e.id}>
+            {e.name}
+          </option>
+        ))}
+    </>
+  );
+}
 
 export function AccountSection() {
   const user = useAuth((a) => a.user)!;
@@ -51,6 +77,7 @@ export function AccountSection() {
 
 export function UsersSection() {
   const me = useAuth((a) => a.user)!;
+  const { employees } = useData();
   const [users, setUsers] = useState<User[]>([]);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,6 +103,7 @@ export function UsersSection() {
           <Plus size={13} /> Add user
         </Button>
       </div>
+      <div className="overflow-x-auto">
       <table className="w-full text-sm">
         <tbody>
           {users.map((u) => (
@@ -86,10 +114,22 @@ export function UsersSection() {
               </td>
               <td className="py-2 pr-2">
                 <select value={u.role} disabled={u.id === me.id} onChange={(e) => patch(u.id, { role: e.target.value })} title={ROLE_INFO[u.role]}>
-                  <option value="admin">Admin</option>
-                  <option value="manager">Manager</option>
-                  <option value="viewer">Viewer</option>
+                  <RoleOptions />
                 </select>
+              </td>
+              <td className="py-2 pr-2">
+                {u.role === 'employee' ? (
+                  <select
+                    value={u.employeeId ?? ''}
+                    onChange={(e) => patch(u.id, { employeeId: e.target.value || null })}
+                    className={u.employeeId ? '' : 'border-amber-400'}
+                    title="The employee whose shifts this account sees"
+                  >
+                    <EmployeeOptions employees={employees} users={users} current={u.employeeId} />
+                  </select>
+                ) : (
+                  u.employeeId && <span className="text-xs text-slate-400">{employees.find((e) => e.id === u.employeeId)?.name}</span>
+                )}
               </td>
               <td className="py-2 text-right">
                 {u.id !== me.id && (
@@ -114,6 +154,7 @@ export function UsersSection() {
           ))}
         </tbody>
       </table>
+      </div>
       <ul className="mt-3 space-y-0.5 text-[11px] text-slate-500">
         {Object.entries(ROLE_INFO).map(([r, t]) => (
           <li key={r}>
@@ -124,6 +165,7 @@ export function UsersSection() {
       {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
       {adding && (
         <AddUserModal
+          users={users}
           onClose={() => setAdding(false)}
           onAdded={() => {
             setAdding(false);
@@ -135,8 +177,9 @@ export function UsersSection() {
   );
 }
 
-function AddUserModal({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
-  const [form, setForm] = useState({ name: '', email: '', role: 'manager' as Role, password: '' });
+function AddUserModal({ users, onClose, onAdded }: { users: User[]; onClose: () => void; onAdded: () => void }) {
+  const { employees } = useData();
+  const [form, setForm] = useState({ name: '', email: '', role: 'supervisor' as Role, password: '', employeeId: '' });
   const [error, setError] = useState<string | null>(null);
   return (
     <Modal
@@ -149,10 +192,10 @@ function AddUserModal({ onClose, onAdded }: { onClose: () => void; onAdded: () =
           </Button>
           <Button
             variant="primary"
-            disabled={!form.name.trim() || !form.email.includes('@') || form.password.length < 8}
+            disabled={!form.name.trim() || !form.email.includes('@') || form.password.length < 8 || (form.role === 'employee' && !form.employeeId)}
             onClick={async () => {
               try {
-                await api('/api/users', form);
+                await api('/api/users', { ...form, employeeId: form.role === 'employee' ? form.employeeId : null });
                 onAdded();
               } catch (e) {
                 setError((e as Error).message);
@@ -173,11 +216,22 @@ function AddUserModal({ onClose, onAdded }: { onClose: () => void; onAdded: () =
         </Field>
         <Field label="Role" hint={ROLE_INFO[form.role]}>
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as Role })}>
-            <option value="manager">Manager</option>
-            <option value="viewer">Viewer</option>
-            <option value="admin">Admin</option>
+            <RoleOptions />
           </select>
         </Field>
+        {form.role === 'employee' && (
+          <Field label="Employee" hint="They will see this person's shifts and report their sick leave">
+            <select
+              value={form.employeeId}
+              onChange={(e) => {
+                const emp = employees.find((x) => x.id === e.target.value);
+                setForm({ ...form, employeeId: e.target.value, name: form.name || emp?.name || '', email: form.email || emp?.email || '' });
+              }}
+            >
+              <EmployeeOptions employees={employees} users={users} />
+            </select>
+          </Field>
+        )}
         <Field label="Temporary password" hint="8+ characters; they can change it in Settings">
           <input type="text" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="off" />
         </Field>

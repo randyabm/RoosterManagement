@@ -99,6 +99,16 @@ export type LeaveType =
   | 'unavailable'
   | 'other';
 
+/** A file uploaded with a leave request (e.g. a medical certificate). The content is stored on the server. */
+export interface AttachmentRef {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  uploadedAt: string;
+  uploadedBy?: string;
+}
+
 export interface Leave {
   id: string;
   /** ID of the leave request in the system it was imported from, so re-imports don't duplicate it. */
@@ -112,6 +122,12 @@ export interface Leave {
   to?: HHmm;
   note?: string;
   createdAt: string;
+  /** Supporting documents, e.g. a medical certificate. */
+  attachments?: AttachmentRef[];
+  /** A certificate is required for this absence (see Settings → sickCertificateDays). */
+  certificateRequired?: boolean;
+  /** Who reported it, when the employee reported it themselves. */
+  reportedBy?: string;
 }
 
 export type ShiftSource = 'recurring' | 'auto' | 'manual' | 'replacement';
@@ -170,6 +186,8 @@ export interface Settings {
   extraHoursBeforeCasuals: boolean;
   /** 0 = no limit. */
   maxConsecutiveDays: number;
+  /** Sick leave of this many days or more needs a medical certificate (0 = never required). */
+  sickCertificateDays: number;
   contractRules: Record<ContractType, ContractRule>;
 }
 

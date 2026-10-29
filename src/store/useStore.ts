@@ -6,6 +6,7 @@ import type { MoveOption } from '../domain/replacement';
 import { emptyData } from '../domain/seed';
 import type {
   AppData,
+  AttachmentRef,
   Employee,
   HHmm,
   ISODate,
@@ -71,6 +72,8 @@ interface Actions {
   addTrainee(shiftId: string, employeeId: string): Promise<unknown>;
   completeTraining(employeeId: string, positionId: string): Promise<unknown>;
   deleteIncident(id: string): Promise<unknown>;
+  reportSick(r: { employeeId?: string; from: ISODate; to: ISODate; note?: string; attachments?: AttachmentRef[] }): Promise<{ leaveId: string; vacated: string[] }>;
+  attachToLeave(leaveId: string, attachments: AttachmentRef[]): Promise<unknown>;
 
   resetDemo(): Promise<unknown>;
   clearAll(): Promise<unknown>;
@@ -178,6 +181,8 @@ export const useStore = create<Store>()((set) => {
     addTrainee: (shiftId, employeeId) => run({ type: 'addTrainee', shiftId, employeeId }),
     completeTraining: (employeeId, positionId) => run({ type: 'completeTraining', employeeId, positionId }),
     deleteIncident: (id) => run({ type: 'deleteIncident', id }),
+    reportSick: (r) => run({ type: 'reportSick', ...r }),
+    attachToLeave: (leaveId, attachments) => run({ type: 'attachToLeave', leaveId, attachments }),
 
     resetDemo: () => run({ type: 'resetDemo' }),
     clearAll: () => run({ type: 'clearAll' }),

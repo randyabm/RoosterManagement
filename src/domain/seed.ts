@@ -94,6 +94,7 @@ export function emptyData(): AppData {
       casualDefaultMaxWeek: 38,
       extraHoursBeforeCasuals: false,
       maxConsecutiveDays: 6,
+      sickCertificateDays: 2,
       contractRules: defaultContractRules(),
     },
     employees: [],

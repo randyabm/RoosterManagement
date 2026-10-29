@@ -4,8 +4,9 @@ import type { Db } from './db';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
-export type Role = 'admin' | 'manager' | 'viewer';
-export const ROLES: Role[] = ['admin', 'manager', 'viewer'];
+import type { Role } from '../src/domain/permissions';
+
+export { ROLES, type Role } from '../src/domain/permissions';
 
 export interface User {
   id: string;
@@ -13,7 +14,12 @@ export interface User {
   name: string;
   role: Role;
   active: boolean;
+  /** The employee record of an employee account. */
+  employeeId: string | null;
 }
+
+/** Columns that make up a `User`. */
+export const USER_COLUMNS = 'u.id, u.email, u.name, u.role, u.active, u.employee_id AS "employeeId"';
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
@@ -45,16 +51,11 @@ export async function createSession(db: Db, userId: string, days: number): Promi
 export async function userForToken(db: Db, token: string | undefined): Promise<User | null> {
   if (!token) return null;
   const r = await db.query<User>(
-    `SELECT u.id, u.email, u.name, u.role, u.active FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT ${USER_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token = $1 AND s.expires_at > now() AND u.active`,
     [token],
   );
   return r.rows[0] ?? null;
 }
 
-/** What each role may do. Viewers only read; destructive whole-dataset commands are admin-only. */
-export function canRun(role: Role, command: string, destructive: string[]): boolean {
-  if (role === 'viewer') return false;
-  if (role === 'manager') return !destructive.includes(command) && command !== 'setSettings';
-  return true;
-}
+

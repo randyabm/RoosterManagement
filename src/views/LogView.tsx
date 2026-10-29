@@ -8,6 +8,7 @@ import { ShiftPanel } from '../components/ShiftPanel';
 import { Badge, Button, Empty, Field, Modal, PageHeader } from '../components/ui';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
+import { useCan } from '../store/auth';
 
 const TYPE_COLOR: Partial<Record<IncidentType, string>> = {
   absence: 'red',
@@ -21,6 +22,7 @@ const TYPE_COLOR: Partial<Record<IncidentType, string>> = {
 };
 
 export function LogView() {
+  const can = useCan();
   const data = useData();
   const today = todayISO();
   const [period, setPeriod] = useState<ISODate | 'all'>(() => periodOf(data, today));
@@ -62,12 +64,16 @@ export function LogView() {
             <Button onClick={exportCsv} disabled={!list.length}>
               <Download size={14} /> Export CSV
             </Button>
-            <Button onClick={() => setNoting(true)}>
-              <MessageSquarePlus size={14} /> Add note
-            </Button>
-            <Button variant="primary" onClick={() => setReporting(true)}>
-              <Wrench size={14} /> Report on a shift
-            </Button>
+            {can('addNote') && (
+              <Button onClick={() => setNoting(true)}>
+                <MessageSquarePlus size={14} /> Add note
+              </Button>
+            )}
+            {can('reportAbsence') && (
+              <Button variant="primary" onClick={() => setReporting(true)}>
+                <Wrench size={14} /> Report on a shift
+              </Button>
+            )}
           </>
         }
       />
@@ -134,7 +140,7 @@ export function LogView() {
                     </td>
                     <td className="px-4 py-2.5 text-xs text-slate-500">{i.recordedBy ?? '—'}</td>
                     <td className="px-2 py-2.5">
-                      <button
+                      {can('deleteIncident') && <button
                         className="rounded p-1 text-slate-300 hover:bg-red-50 hover:text-red-600"
                         aria-label="Delete entry"
                         onClick={(e) => {
@@ -143,7 +149,7 @@ export function LogView() {
                         }}
                       >
                         <Trash2 size={14} />
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 );

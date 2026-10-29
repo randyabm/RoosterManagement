@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { api, setUnauthorizedHandler } from '../api';
+import type { CommandType } from '../domain/commands';
+import { canRun, type Role } from '../domain/permissions';
 
-export type Role = 'admin' | 'manager' | 'viewer';
+export type { Role };
 
 export interface User {
   id: string;
@@ -9,6 +11,7 @@ export interface User {
   name: string;
   role: Role;
   active: boolean;
+  employeeId: string | null;
 }
 
 interface Auth {
@@ -51,3 +54,9 @@ export const can = {
   edit: (u: User | null) => u?.role === 'admin' || u?.role === 'manager',
   admin: (u: User | null) => u?.role === 'admin',
 };
+
+/** `can('generate')`: whether the signed-in user may run a command (the server checks the same rules). */
+export function useCan(): (command: CommandType) => boolean {
+  const role = useAuth((a) => a.user?.role);
+  return (command) => canRun(role, command);
+}

@@ -6,7 +6,7 @@ import { latestVersion } from '../domain/history';
 import { shiftHours } from '../domain/rules';
 import type { AppData, ISODate } from '../domain/types';
 import { Badge, Button, PageHeader } from '../components/ui';
-import { can, useAuth } from '../store/auth';
+import { useCan } from '../store/auth';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { useUi } from '../store/ui';
@@ -40,7 +40,8 @@ function summarise(data: AppData, start: ISODate): PeriodSummary {
 /** Upcoming roster periods at a glance, to generate them ahead of time and open them for review. */
 export function PlanningView() {
   const data = useData();
-  const canEdit = can.edit(useAuth((a) => a.user));
+  const can = useCan();
+  const canEdit = can('generate');
   const { periodAnchor, periodDays } = data.settings;
   const current = periodStartFor(todayISO(), periodAnchor, periodDays);
   const [ahead, setAhead] = useState(6);
@@ -139,7 +140,7 @@ export function PlanningView() {
                         <Sparkles size={13} /> {busy === p.start ? 'Generating…' : p.shifts ? 'Regenerate' : 'Generate'}
                       </Button>
                       {p.shifts > 0 && (
-                        <Button size="sm" disabled={!canEdit || !!busy} onClick={() => useStore.getState().publish(p.start)}>
+                        <Button size="sm" disabled={!can('publish') || !!busy} onClick={() => useStore.getState().publish(p.start)}>
                           <Send size={13} /> {p.published ? 'Republish' : 'Publish'}
                         </Button>
                       )}

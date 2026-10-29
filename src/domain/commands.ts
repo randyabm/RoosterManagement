@@ -1,10 +1,12 @@
 import { diffDays, fmtDay } from './dates';
 import { generateRoster, type GenerationReport } from './generator';
 import { isPublished, periodEnd, versionsOf } from './history';
+import { addDays } from './dates';
 import { LEAVE_INFO, leaveBlocksShift, shiftHours, timeLabel } from './rules';
 import { demoData, emptyData } from './seed';
 import type {
   AppData,
+  AttachmentRef,
   Employee,
   HHmm,
   ISODate,
@@ -57,6 +59,13 @@ export type Command =
   /** The trainee is ready: the position moves from "in training" to their trained positions. */
   | { type: 'completeTraining'; employeeId: string; positionId: string }
   | { type: 'deleteIncident'; id: string }
+  /**
+   * Sick leave reported for a range of days (by the employee themselves, or by staff for someone):
+   * records the leave and leaves their shifts in those days to cover.
+   */
+  | { type: 'reportSick'; employeeId?: string; from: ISODate; to: ISODate; note?: string; attachments?: AttachmentRef[] }
+  /** Adds supporting documents (e.g. a medical certificate) to a leave record. */
+  | { type: 'attachToLeave'; leaveId: string; attachments: AttachmentRef[] }
   | { type: 'importEmployees'; employees: Employee[]; newPositions: Position[]; fileName?: string }
   | { type: 'importPositions'; positions: Position[]; fileName?: string }
   | { type: 'importLeave'; leaves: Leave[]; release: boolean; fileName?: string }
@@ -66,8 +75,7 @@ export type Command =
 
 export type CommandType = Command['type'];
 
-/** Commands that replace or wipe the whole dataset. */
-export const DESTRUCTIVE_COMMANDS: CommandType[] = ['importData', 'resetDemo', 'clearAll'];
+export { DESTRUCTIVE_COMMANDS } from './permissions';
 
 /** A command that can't be applied because of the data (shown to the user, not a crash). */
 export class CommandError extends Error {}
@@ -92,6 +100,8 @@ export interface CommandContext {
   /** Name of who is running the command, stamped on incidents and published rosters. */
   user?: string;
   now?: string;
+  /** Set when the command comes from an employee account: they can only act on their own records. */
+  employeeId?: string;
 }
 
 export interface CommandResult {
@@ -369,6 +379,60 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     }
     case 'deleteIncident':
       return done({ incidents: s.incidents.filter((i) => i.id !== cmd.id) });
+
+    case 'reportSick': {
+      const empId = ctx.employeeId ?? cmd.employeeId;
+      const emp = s.employees.find((e) => e.id === empId);
+      if (!emp) throw new CommandError(ctx.employeeId !== undefined || !cmd.employeeId ? 'Your account is not linked to an employee' : 'Unknown employee');
+      const today = now.slice(0, 10);
+      if (!cmd.from || !cmd.to || cmd.to < cmd.from) throw new CommandError('Choose the first and last day of the absence');
+      if (diffDays(cmd.to, cmd.from) > 30) throw new CommandError('Report at most 31 days at a time');
+      if (ctx.employeeId && cmd.from < addDays(today, -14)) throw new CommandError('Absences older than two weeks have to be recorded by a supervisor');
+      const days = diffDays(cmd.to, cmd.from) + 1;
+      const minDays = s.settings.sickCertificateDays;
+      const leave: Leave = {
+        id: uid('lv'),
+        employeeId: emp.id,
+        type: 'personal',
+        start: cmd.from,
+        end: cmd.to,
+        note: cmd.note?.trim() || undefined,
+        createdAt: now,
+        ...(cmd.attachments?.length ? { attachments: cmd.attachments } : {}),
+        ...(minDays > 0 && days >= minDays ? { certificateRequired: true } : {}),
+        ...(ctx.employeeId ? { reportedBy: ctx.user ?? emp.name } : {}),
+      };
+      const vacated: string[] = [];
+      const shifts = s.shifts.map((x) => {
+        if (x.employeeId !== emp.id || !leaveBlocksShift(leave, x)) return x;
+        if (!x.training) vacated.push(x.id);
+        return { ...x, employeeId: null, locked: false, vacatedBy: { employeeId: emp.id, reason: 'personal' as LeaveType, at: now } };
+      });
+      const range = days > 1 ? `${fmtDay(cmd.from)} → ${fmtDay(cmd.to)} (${days} days)` : fmtDay(cmd.from);
+      const docs = cmd.attachments?.length ? ` · ${cmd.attachments.length} document${cmd.attachments.length === 1 ? '' : 's'} attached` : leave.certificateRequired ? ' · medical certificate pending' : '';
+      const log = incident({
+        date: cmd.from,
+        type: 'absence',
+        employeeId: emp.id,
+        shiftId: vacated[0],
+        summary: `${emp.name} — sick${ctx.employeeId ? ' (reported by the employee)' : ''}: ${range}. ${vacated.length} shift${vacated.length === 1 ? '' : 's'} left to cover${docs}`,
+        note: leave.note,
+      });
+      return done({ leaves: [...s.leaves, leave], shifts, incidents: [...s.incidents, log] }, { leaveId: leave.id, vacated });
+    }
+    case 'attachToLeave': {
+      const l = s.leaves.find((x) => x.id === cmd.leaveId);
+      if (!l || (ctx.employeeId !== undefined && l.employeeId !== ctx.employeeId)) throw new CommandError('Leave record not found');
+      if (!cmd.attachments.length) return done({});
+      const leave = { ...l, attachments: [...(l.attachments ?? []), ...cmd.attachments] };
+      const log = incident({
+        date: l.start,
+        type: 'note',
+        employeeId: l.employeeId,
+        summary: `${name(s, l.employeeId)} — ${cmd.attachments.length === 1 ? `document added (${cmd.attachments[0].name})` : `${cmd.attachments.length} documents added`} to ${LEAVE_INFO[l.type].label} from ${fmtDay(l.start)}`,
+      });
+      return done({ leaves: s.leaves.map((x) => (x.id === l.id ? leave : x)), incidents: [...s.incidents, log] });
+    }
 
     case 'importEmployees': {
       const positions = mergeById(s.positions, cmd.newPositions);

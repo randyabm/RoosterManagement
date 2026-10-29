@@ -15,7 +15,8 @@ export function PlanVsActual({
   data: AppData;
   periodStart: ISODate;
   onOpenShift: (id: string) => void;
-  onPublish: () => void;
+  /** Left out for users who can't publish. */
+  onPublish?: () => void;
 }) {
   const versions = versionsOf(data, periodStart);
   const [picked, setPicked] = useState<number | null>(null);
@@ -31,7 +32,7 @@ export function PlanVsActual({
       <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
         <p className="text-sm text-slate-600">This fortnight hasn't been published yet, so there is no plan to compare against.</p>
         <p className="mt-1 text-xs text-slate-400">Publishing saves the current roster as the plan; later changes are tracked as the executed roster.</p>
-        {actual.length > 0 && (
+        {actual.length > 0 && onPublish && (
           <Button variant="primary" className="mt-3" onClick={onPublish}>
             <Send size={14} /> Publish roster
           </Button>

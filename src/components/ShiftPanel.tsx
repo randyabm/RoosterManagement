@@ -7,6 +7,7 @@ import { LEAVE_INFO, shiftHours, sortShifts, timeLabel } from '../domain/rules';
 import type { LeaveType, Shift } from '../domain/types';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
+import { useCan } from '../store/auth';
 import { LoadBar } from './LoadBar';
 import { Badge, Button, ContractBadge, Drawer, Field, LazyInput } from './ui';
 
@@ -17,6 +18,7 @@ type Action = 'absence' | 'late_start' | 'early_finish' | 'no_show';
 export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string; onClose: () => void; onOpenShift?: (id: string) => void }) {
   const data = useData();
   const idx = useIndex(data);
+  const can = useCan();
   const { assign, setTemp, reportAbsence, applyMove, updateShift, deleteShift, changeTimes, reportNoShow } = useStore.getState();
   const shift = data.shifts.find((s) => s.id === shiftId);
   const [action, setAction] = useState<Action | null>(null);
@@ -84,7 +86,8 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
           {shift.breakMinutes > 0 && <span>· {shift.breakMinutes} min break</span>}
           <Badge>{SOURCE_LABEL[shift.source]}</Badge>
           <button
-            className="ml-auto inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"
+            className="ml-auto inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800 disabled:cursor-default disabled:hover:text-slate-500"
+            disabled={!can('updateShift')}
             onClick={() => updateShift(shift.id, { locked: !shift.locked })}
             title="Locked shifts are kept when the roster is regenerated"
           >
@@ -153,7 +156,7 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
                   <XCircle size={14} /> No-show
                 </Button>
                 {shift.training ? (
-                  <Button
+                  can('deleteShift') && <Button
                     size="sm"
                     variant="ghost"
                     onClick={() => {
@@ -290,7 +293,7 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
           </section>
         )}
 
-        {!shift.training && <TraineesSection shiftId={shift.id} onOpenShift={onOpenShift} />}
+        {!shift.training && can('addTrainee') && <TraineesSection shiftId={shift.id} onOpenShift={onOpenShift} />}
 
         {siblings.length > 1 && (
           <section className="rounded-lg border border-amber-200 bg-amber-50/60 p-3">
@@ -397,8 +400,8 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
           </Button>
         )}
 
-        {/* Edit */}
-        <section className="border-t border-slate-200 pt-4">
+        {/* Edit (roster planners only: supervisors record late starts and early finishes above instead) */}
+        {can('deleteShift') && <section className="border-t border-slate-200 pt-4">
           <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Edit shift</div>
           <div className="grid grid-cols-3 gap-2">
             <Field label="Start">
@@ -435,7 +438,7 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
           >
             <Trash2 size={14} /> Delete shift
           </Button>
-        </section>
+        </section>}
 
         {history.length > 0 && (
           <section className="border-t border-slate-200 pt-4">

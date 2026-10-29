@@ -179,3 +179,37 @@ describe('training', () => {
     expect(st().incidents.at(-1)?.summary).toBe(`${e.name} is now trained for Barista (7.5h of training shifts)`);
   });
 });
+
+describe('sick reports', () => {
+  it('records the leave, releases the shifts and flags a missing certificate', () => {
+    const shift = st().shifts.find((x) => x.employeeId && x.date === '2026-10-27')!;
+    const empId = shift.employeeId!;
+    const out = applyCommand(state, { type: 'reportSick', from: '2026-10-27', to: '2026-10-28', note: 'Flu' }, { user: 'Emp', employeeId: empId, now: '2026-10-27T06:00:00.000Z' });
+    const leave = out.data.leaves.at(-1)!;
+    expect(leave).toMatchObject({ employeeId: empId, type: 'personal', start: '2026-10-27', end: '2026-10-28', certificateRequired: true, reportedBy: 'Emp', note: 'Flu' });
+    expect(out.data.shifts.some((x) => x.employeeId === empId && x.date >= '2026-10-27' && x.date <= '2026-10-28')).toBe(false);
+    expect(out.data.shifts.find((x) => x.id === shift.id)!.vacatedBy).toMatchObject({ employeeId: empId, reason: 'personal' });
+    expect(out.data.incidents.at(-1)!.summary).toMatch(/sick \(reported by the employee\).*medical certificate pending/);
+  });
+
+  it('does not ask for a certificate for a single day, and staff can report for someone', () => {
+    const empId = st().employees[0].id;
+    run({ type: 'reportSick', employeeId: empId, from: '2026-10-27', to: '2026-10-27' });
+    const leave = st().leaves.at(-1)!;
+    expect(leave.certificateRequired).toBeUndefined();
+    expect(leave.reportedBy).toBeUndefined();
+  });
+
+  it('keeps employees to their own records and recent dates', () => {
+    const empId = st().employees[0].id;
+    const ctx = { user: 'Emp', employeeId: empId, now: '2026-10-27T06:00:00.000Z' };
+    expect(() => applyCommand(state, { type: 'reportSick', from: '2026-10-01', to: '2026-10-01' }, ctx)).toThrow(/two weeks/);
+    expect(() => applyCommand(state, { type: 'reportSick', from: '2026-10-28', to: '2026-10-27' }, ctx)).toThrow(/first and last day/);
+    expect(() => applyCommand(state, { type: 'reportSick', from: '2026-10-27', to: '2026-10-27' }, { ...ctx, employeeId: '' })).toThrow(/not linked/);
+    const other = st().leaves.find((l) => l.employeeId !== empId)!;
+    const doc = { id: 'doc_1', name: 'c.pdf', type: 'application/pdf', size: 10, uploadedAt: '2026-10-27T06:00:00.000Z' };
+    expect(() => applyCommand(state, { type: 'attachToLeave', leaveId: other.id, attachments: [doc] }, ctx)).toThrow(/not found/);
+    const out = applyCommand(state, { type: 'attachToLeave', leaveId: other.id, attachments: [doc] }, { user: 'Sam' });
+    expect(out.data.leaves.find((l) => l.id === other.id)!.attachments).toEqual([doc]);
+  });
+});

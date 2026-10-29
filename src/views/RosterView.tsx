@@ -11,6 +11,7 @@ import { Badge, Button, Modal } from '../components/ui';
 import { useData, useIndex } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { useUi } from '../store/ui';
+import { useCan } from '../store/auth';
 import { PlanVsActual } from './roster/PlanVsActual';
 import { DayTimeline } from './roster/DayTimeline';
 import { EmployeesGrid } from './roster/EmployeesGrid';
@@ -22,6 +23,7 @@ type Range = 'week1' | 'week2' | 'all';
 export function RosterView() {
   const data = useData();
   const idx = useIndex(data);
+  const can = useCan();
   const today = todayISO();
   const { periodAnchor, periodDays } = data.settings;
   const uiPeriod = useUi((u) => u.periodStart);
@@ -143,15 +145,17 @@ export function RosterView() {
           )}
 
           <div className="ml-auto flex gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                if (confirm('Delete all shifts in this period?')) useStore.getState().clearPeriod(periodStart, periodEnd);
-              }}
-            >
-              <Eraser size={14} /> Clear
-            </Button>
+            {can('clearPeriod') && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  if (confirm('Delete all shifts in this period?')) useStore.getState().clearPeriod(periodStart, periodEnd);
+                }}
+              >
+                <Eraser size={14} /> Clear
+              </Button>
+            )}
             {published ? (
               <Badge color="green" className="self-center">
                 Published v{published.version} · {new Date(published.publishedAt).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
@@ -163,14 +167,16 @@ export function RosterView() {
                 </Badge>
               )
             )}
-            {periodShifts.length > 0 && (
+            {periodShifts.length > 0 && can('publish') && (
               <Button onClick={() => setPublishing(true)}>
                 <Send size={14} /> {published ? 'Publish new version' : 'Publish'}
               </Button>
             )}
-            <Button variant="primary" onClick={() => (periodShifts.length ? setConfirmGen(true) : generate())}>
-              <Sparkles size={15} /> {periodShifts.length ? 'Regenerate roster' : 'Generate roster'}
-            </Button>
+            {can('generate') && (
+              <Button variant="primary" onClick={() => (periodShifts.length ? setConfirmGen(true) : generate())}>
+                <Sparkles size={15} /> {periodShifts.length ? 'Regenerate roster' : 'Generate roster'}
+              </Button>
+            )}
           </div>
         </div>
 
@@ -183,14 +189,16 @@ export function RosterView() {
         </div>
 
         {mode === 'compare' ? (
-          <PlanVsActual data={data} periodStart={periodStart} onOpenShift={setOpenShift} onPublish={() => setPublishing(true)} />
+          <PlanVsActual data={data} periodStart={periodStart} onOpenShift={setOpenShift} onPublish={can('publish') ? () => setPublishing(true) : undefined} />
         ) : periodShifts.length === 0 && mode !== 'day' ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
             <Sparkles className="mx-auto mb-2 text-blue-500" />
             <p className="text-sm text-slate-600">There is no roster for this fortnight yet.</p>
-            <Button variant="primary" className="mt-3" onClick={generate}>
-              Generate automatically
-            </Button>
+            {can('generate') && (
+              <Button variant="primary" className="mt-3" onClick={generate}>
+                Generate automatically
+              </Button>
+            )}
           </div>
         ) : mode === 'positions' ? (
           <PositionsGrid

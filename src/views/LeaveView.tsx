@@ -1,4 +1,4 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Paperclip, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { diffDays, fmtDay, todayISO } from '../domain/dates';
 import { LEAVE_INFO, leaveBlocksShift, timeLabel } from '../domain/rules';
@@ -8,14 +8,22 @@ import { ImportExportButtons } from '../components/ImportWizard';
 import { Badge, Button, Empty, Field, Modal, PageHeader } from '../components/ui';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
+import { useCan } from '../store/auth';
+import { LeaveDocuments } from '../components/LeaveDocuments';
 
 export function LeaveView() {
   const data = useData();
+  const can = useCan();
   const [editing, setEditing] = useState<Leave | null>(null);
   const [showPast, setShowPast] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState(false);
   const today = todayISO();
   const emp = new Map(data.employees.map((e) => [e.id, e]));
-  const list = data.leaves.filter((l) => showPast || l.end >= today).sort((a, b) => a.start.localeCompare(b.start));
+  const missingCertificate = (l: Leave) => !!l.certificateRequired && !l.attachments?.length;
+  const pending = data.leaves.filter(missingCertificate).length;
+  const list = data.leaves
+    .filter((l) => (showPast || l.end >= today) && (!pendingOnly || missingCertificate(l)))
+    .sort((a, b) => a.start.localeCompare(b.start));
 
   return (
     <div>
@@ -25,19 +33,27 @@ export function LeaveView() {
         actions={
           <>
           <ImportExportButtons kind="leave" />
-          <Button
-            variant="primary"
-            disabled={!data.employees.length}
-            onClick={() => setEditing({ id: uid('lv'), employeeId: data.employees[0]?.id ?? '', type: 'annual', start: today, end: today, createdAt: new Date().toISOString() })}
-          >
-            <Plus size={15} /> Record leave
-          </Button>
+          {can('upsertLeave') && (
+            <Button
+              variant="primary"
+              disabled={!data.employees.length}
+              onClick={() => setEditing({ id: uid('lv'), employeeId: data.employees[0]?.id ?? '', type: 'annual', start: today, end: today, createdAt: new Date().toISOString() })}
+            >
+              <Plus size={15} /> Record leave
+            </Button>
+          )}
           </>
         }
       />
-      <label className="mb-3 flex items-center gap-2 text-sm text-slate-600">
-        <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> Show past leave
-      </label>
+      <div className="mb-3 flex flex-wrap items-center gap-4 text-sm text-slate-600">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> Show past leave
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={pendingOnly} onChange={(e) => setPendingOnly(e.target.checked)} /> Only missing medical certificate
+          {pending > 0 && <Badge color="amber">{pending}</Badge>}
+        </label>
+      </div>
       {list.length === 0 ? (
         <Empty>No leave recorded.</Empty>
       ) : (
@@ -49,6 +65,9 @@ export function LeaveView() {
                 <th className="px-4 py-2 font-semibold">Type</th>
                 <th className="px-4 py-2 font-semibold">Dates</th>
                 <th className="px-4 py-2 font-semibold">Affected shifts</th>
+                <th className="px-4 py-2 font-semibold">
+                  <Paperclip size={12} className="inline" /> Documents
+                </th>
                 <th className="px-4 py-2" />
               </tr>
             </thead>
@@ -63,6 +82,7 @@ export function LeaveView() {
                       <Badge color={LEAVE_INFO[l.type].paid ? 'blue' : 'slate'}>{LEAVE_INFO[l.type].short}</Badge>{' '}
                       <span className="text-xs text-slate-600">{LEAVE_INFO[l.type].label}</span>
                       {l.note && <div className="text-xs text-slate-400">{l.note}</div>}
+                      {l.reportedBy && <div className="text-xs text-slate-400">Reported by {l.reportedBy}</div>}
                       {l.externalId && <div className="font-mono text-[11px] text-slate-400">#{l.externalId}</div>}
                     </td>
                     <td className="px-4 py-2.5 text-xs text-slate-600">
@@ -74,18 +94,25 @@ export function LeaveView() {
                       {affected.length > 0 ? (
                         <div className="flex items-center gap-2">
                           <Badge color="red">{affected.length} in conflict</Badge>
-                          <Button size="sm" onClick={() => vacate(l)}>
-                            Release shifts
-                          </Button>
+                          {can('releaseLeaveShifts') && (
+                            <Button size="sm" onClick={() => vacate(l)}>
+                              Release shifts
+                            </Button>
+                          )}
                         </div>
                       ) : (
                         <span className="text-xs text-slate-400">—</span>
                       )}
                     </td>
+                    <td className="px-4 py-2.5">
+                      <LeaveDocuments leave={l} canUpload={can('attachToLeave')} />
+                    </td>
                     <td className="px-4 py-2.5 text-right">
-                      <Button size="sm" variant="ghost" onClick={() => setEditing({ ...l })}>
-                        <Pencil size={14} />
-                      </Button>
+                      {can('upsertLeave') && (
+                        <Button size="sm" variant="ghost" onClick={() => setEditing({ ...l })}>
+                          <Pencil size={14} />
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 );

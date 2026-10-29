@@ -5,7 +5,7 @@ import { holidaySheet, holidaysFromSheet, mergeHolidays, parseIcs, victoriaHolid
 import type { Holiday } from '../domain/types';
 import { Badge, Button, Empty, LazyInput, Modal, PageHeader } from '../components/ui';
 import { downloadXlsx, readSpreadsheet } from '../lib/sheets';
-import { can, useAuth } from '../store/auth';
+import { useCan } from '../store/auth';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
 
@@ -16,7 +16,7 @@ interface Pending extends HolidayFileResult {
 export function HolidaysView() {
   const data = useData();
   const holidays = data.holidays;
-  const canEdit = can.edit(useAuth((a) => a.user));
+  const canEdit = useCan()('setHolidays');
   const today = todayISO();
   const [year, setYear] = useState(() => Number(today.slice(0, 4)));
   const [draft, setDraft] = useState<Holiday>({ date: today, name: '', closed: false });

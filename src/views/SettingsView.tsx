@@ -74,6 +74,9 @@ export function SettingsView() {
           <Field label="Max consecutive working days" hint="0 = no limit. Checked across weeks and fortnights">
             <LazyInput type="number" min={0} max={14} value={s.maxConsecutiveDays} onCommit={(v) => setSettings({ maxConsecutiveDays: Number(v) || 0 })} />
           </Field>
+          <Field label="Medical certificate required from (days of sick leave)" hint="Employees reporting this many days or more are asked for a certificate. 1 = always, 0 = never">
+            <LazyInput type="number" min={0} max={31} value={s.sickCertificateDays} onCommit={(v) => setSettings({ sickCertificateDays: Number(v) || 0 })} />
+          </Field>
         </div>
         <label className="mt-4 flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5" checked={s.extraHoursBeforeCasuals} onChange={(e) => setSettings({ extraHoursBeforeCasuals: e.target.checked })} />

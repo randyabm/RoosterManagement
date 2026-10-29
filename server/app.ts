@@ -1,10 +1,13 @@
 import cookie from '@fastify/cookie';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
-import { CommandError, DESTRUCTIVE_COMMANDS, applyCommand, type Command } from '../src/domain/commands';
+import { CommandError, applyCommand, type Command } from '../src/domain/commands';
+import { canRun, readsAllDocuments, seesEverything } from '../src/domain/permissions';
+import type { AppData, AttachmentRef } from '../src/domain/types';
 import { uid } from '../src/domain/uid';
-import { ROLES, canRun, createSession, hashPassword, userForToken, verifyPassword, type Role, type User } from './auth';
+import { ROLES, USER_COLUMNS, createSession, hashPassword, userForToken, verifyPassword, type Role, type User } from './auth';
 import { tx, type Db } from './db';
 import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch } from './repo';
+import { visibleTo } from './visibility';
 
 export interface AppOptions {
   db: Db;
@@ -14,6 +17,13 @@ export interface AppOptions {
 }
 
 const COOKIE = 'sid';
+
+/** Documents people can upload: PDFs and photos of a certificate. */
+const DOCUMENT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+
+/** The slice of the data a user may see. */
+const viewFor = (user: User, data: AppData) => (seesEverything(user.role) ? data : visibleTo(data, user.employeeId));
 
 declare module 'fastify' {
   interface FastifyRequest {
@@ -85,7 +95,7 @@ export async function buildApp(opts: AppOptions) {
       // Lock so two simultaneous setups can't both create an admin.
       await c.query('SELECT pg_advisory_xact_lock(1)');
       if (Number((await c.query<{ n: string }>('SELECT count(*) AS n FROM users')).rows[0].n) > 0) return null;
-      const u: User = { id: uid('usr'), email: email.trim().toLowerCase(), name: name.trim(), role: 'admin', active: true };
+      const u: User = { id: uid('usr'), email: email.trim().toLowerCase(), name: name.trim(), role: 'admin', active: true, employeeId: null };
       await c.query('INSERT INTO users (id, email, name, password_hash, role) VALUES ($1, $2, $3, $4, $5)', [u.id, u.email, u.name, await hashPassword(password), u.role]);
       return u;
     });
@@ -99,7 +109,7 @@ export async function buildApp(opts: AppOptions) {
   app.post<{ Body: { email: string; password: string } }>('/api/auth/login', async (req, reply) => {
     const { email, password } = req.body ?? ({} as never);
     const row = (
-      await db.query<User & { password_hash: string }>('SELECT id, email, name, role, active, password_hash FROM users WHERE email = $1', [String(email ?? '').trim().toLowerCase()])
+      await db.query<User & { password_hash: string }>(`SELECT ${USER_COLUMNS}, u.password_hash FROM users u WHERE u.email = $1`, [String(email ?? '').trim().toLowerCase()])
     ).rows[0];
     if (!row || !row.active || !(await verifyPassword(String(password ?? ''), row.password_hash))) return reply.code(401).send({ error: 'Wrong email or password' });
     const s = await createSession(db, row.id, sessionDays);
@@ -126,47 +136,70 @@ export async function buildApp(opts: AppOptions) {
 
   // ---------- Users (admin) ----------
   app.get('/api/users', { preHandler: requireAdmin }, async () => {
-    return (await db.query<User>('SELECT id, email, name, role, active FROM users ORDER BY name')).rows;
+    return (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u ORDER BY u.name`)).rows;
   });
 
-  app.post<{ Body: { name: string; email: string; role: Role; password: string } }>('/api/users', { preHandler: requireAdmin }, async (req, reply) => {
-    const { name, email, role, password } = req.body ?? ({} as never);
+  /** Unique-constraint errors as messages people understand. */
+  const duplicate = (e: unknown) => {
+    if ((e as { code?: string }).code !== '23505') return null;
+    return (e as { constraint?: string }).constraint === 'users_employee_idx' ? 'That employee already has an account' : 'That email is already used';
+  };
+
+  app.post<{ Body: { name: string; email: string; role: Role; password: string; employeeId?: string | null } }>('/api/users', { preHandler: requireAdmin }, async (req, reply) => {
+    const { name, email, role, password, employeeId } = req.body ?? ({} as never);
     if (!name?.trim() || !email?.includes('@') || !ROLES.includes(role) || (password ?? '').length < 8)
       return reply.code(400).send({ error: 'Name, valid email, role and a password of at least 8 characters are required' });
+    if (role === 'employee' && !employeeId) return reply.code(400).send({ error: 'Choose the employee this account belongs to' });
     const id = uid('usr');
     try {
-      await db.query('INSERT INTO users (id, email, name, password_hash, role) VALUES ($1, $2, $3, $4, $5)', [id, email.trim().toLowerCase(), name.trim(), await hashPassword(password), role]);
+      await db.query('INSERT INTO users (id, email, name, password_hash, role, employee_id) VALUES ($1, $2, $3, $4, $5, $6)', [
+        id,
+        email.trim().toLowerCase(),
+        name.trim(),
+        await hashPassword(password),
+        role,
+        employeeId || null,
+      ]);
     } catch (e) {
-      if ((e as { code?: string }).code === '23505') return reply.code(409).send({ error: 'That email is already used' });
+      const msg = duplicate(e);
+      if (msg) return reply.code(409).send({ error: msg });
       throw e;
     }
     return { id };
   });
 
-  app.patch<{ Params: { id: string }; Body: { name?: string; role?: Role; active?: boolean; password?: string } }>(
+  app.patch<{ Params: { id: string }; Body: { name?: string; role?: Role; active?: boolean; password?: string; employeeId?: string | null } }>(
     '/api/users/:id',
     { preHandler: requireAdmin },
     async (req, reply) => {
-      const { name, role, active, password } = req.body ?? {};
+      const { name, role, active, password, employeeId } = req.body ?? {};
       if (role && !ROLES.includes(role)) return reply.code(400).send({ error: 'Unknown role' });
       if (password != null && password.length < 8) return reply.code(400).send({ error: 'Password needs at least 8 characters' });
       if (req.params.id === req.user!.id && (role && role !== 'admin' || active === false))
         return reply.code(400).send({ error: "You can't remove your own admin access" });
-      await db.query(
-        `UPDATE users SET name = coalesce($2, name), role = coalesce($3, role), active = coalesce($4, active),
-           password_hash = coalesce($5, password_hash) WHERE id = $1`,
-        [req.params.id, name?.trim() || null, role ?? null, active ?? null, password ? await hashPassword(password) : null],
-      );
+      try {
+        await db.query(
+          `UPDATE users SET name = coalesce($2, name), role = coalesce($3, role), active = coalesce($4, active),
+             password_hash = coalesce($5, password_hash), employee_id = CASE WHEN $6 THEN $7 ELSE employee_id END WHERE id = $1`,
+          [req.params.id, name?.trim() || null, role ?? null, active ?? null, password ? await hashPassword(password) : null, employeeId !== undefined, employeeId || null],
+        );
+      } catch (e) {
+        const msg = duplicate(e);
+        if (msg) return reply.code(409).send({ error: msg });
+        throw e;
+      }
+      // Signed-in sessions pick up a new role or link on their next request; a deactivated or reset account signs out.
       if (active === false || password) await db.query('DELETE FROM sessions WHERE user_id = $1', [req.params.id]);
       return { ok: true };
     },
   );
 
   // ---------- Roster data ----------
-  app.get('/api/state', { preHandler: requireUser }, async () => {
+  app.get('/api/state', { preHandler: requireUser }, async (req) => {
     const c = await db.connect();
     try {
-      return await loadState(c);
+      const { revision, data } = await loadState(c);
+      return { revision, data: viewFor(req.user!, data) };
     } finally {
       c.release();
     }
@@ -177,11 +210,14 @@ export async function buildApp(opts: AppOptions) {
       // One command at a time: commands read the whole roster, so they must not interleave.
       await c.query('SELECT pg_advisory_xact_lock(42)');
       const { data: before } = await loadState(c);
-      const { data: after, result } = applyCommand(before, command, { user: user.name });
+      const ctx = { user: user.name, ...(user.role === 'employee' ? { employeeId: user.employeeId ?? '' } : {}) };
+      const { data: after, result } = applyCommand(before, command, ctx);
       const patch = diffState(before, after);
-      if (isEmptyPatch(patch)) return { revision: null as number | null, patch, result };
+      // The browser gets the change to what it can see, so employees never receive other people's records.
+      const visible = seesEverything(user.role) ? patch : diffState(viewFor(user, before), viewFor(user, after));
+      if (isEmptyPatch(patch)) return { revision: null as number | null, patch: visible, result };
       await savePatch(c, patch);
-      return { revision: await bumpRevision(c), patch, result };
+      return { revision: await bumpRevision(c), patch: visible, result };
     });
     if (out.revision != null) hub.broadcast({ revision: out.revision, by: user.id, command: command.type });
     return out;
@@ -190,7 +226,24 @@ export async function buildApp(opts: AppOptions) {
   app.post<{ Body: { command: Command } }>('/api/commands', { preHandler: requireUser }, async (req, reply) => {
     const command = req.body?.command;
     if (!command || typeof command.type !== 'string') return reply.code(400).send({ error: 'Missing command' });
-    if (!canRun(req.user!.role, command.type, DESTRUCTIVE_COMMANDS)) return reply.code(403).send({ error: `Your role (${req.user!.role}) can't do this` });
+    if (!canRun(req.user!.role, command.type)) return reply.code(403).send({ error: `Your role (${req.user!.role}) can't do this` });
+    if (command.type === 'reportSick' || command.type === 'attachToLeave') {
+      // Documents are described by the server, not the browser, and employees can only attach their own uploads.
+      const ids = (command.attachments ?? []).map((a) => a.id);
+      const rows = ids.length
+        ? (
+            await db.query<{ id: string; name: string; type: string; size: number; created_at: Date; uploaded_by: string | null; user_id: string | null }>(
+              `SELECT a.id, a.name, a.type, a.size, a.created_at, a.user_id, u.name AS uploaded_by FROM attachments a LEFT JOIN users u ON u.id = a.user_id WHERE a.id = ANY($1)`,
+              [ids],
+            )
+          ).rows
+        : [];
+      const own = rows.filter((r) => readsAllDocuments(req.user!.role) || r.user_id === req.user!.id);
+      if (own.length !== new Set(ids).size) return reply.code(400).send({ error: 'One of the documents was not found' });
+      command.attachments = own.map(
+        (r): AttachmentRef => ({ id: r.id, name: r.name, type: r.type, size: r.size, uploadedAt: r.created_at.toISOString(), ...(r.uploaded_by ? { uploadedBy: r.uploaded_by } : {}) }),
+      );
+    }
     let out;
     try {
       out = await runCommand(command, req.user!);
@@ -201,12 +254,58 @@ export async function buildApp(opts: AppOptions) {
     if (out.revision == null) {
       const c = await db.connect();
       try {
-        out.revision = (await loadState(c)).revision;
+        out.revision = (await c.query<{ revision: string }>('SELECT revision FROM app_meta WHERE id = 1')).rows.map((r) => Number(r.revision))[0];
       } finally {
         c.release();
       }
     }
     return out;
+  });
+
+  // ---------- Documents ----------
+  /** Uploads one document (base64 in JSON). It is linked to a leave record by a later command. */
+  app.post<{ Body: { name: string; type: string; data: string } }>('/api/attachments', { preHandler: requireUser }, async (req, reply) => {
+    const user = req.user!;
+    if (!canRun(user.role, 'attachToLeave')) return reply.code(403).send({ error: `Your role (${user.role}) can't upload documents` });
+    const { name, type, data } = req.body ?? ({} as never);
+    if (!DOCUMENT_TYPES.includes(type)) return reply.code(400).send({ error: 'Upload a PDF or a photo (JPG, PNG, HEIC)' });
+    const content = Buffer.from(String(data ?? ''), 'base64');
+    if (!content.length) return reply.code(400).send({ error: 'The file is empty' });
+    if (content.length > MAX_DOCUMENT_BYTES) return reply.code(400).send({ error: 'Files can be up to 10 MB' });
+    const clean = String(name ?? 'document').replace(/[\\/\r\n"]/g, '_').slice(0, 150) || 'document';
+    const id = uid('doc');
+    await db.query('INSERT INTO attachments (id, user_id, employee_id, name, type, size, content) VALUES ($1, $2, $3, $4, $5, $6, $7)', [
+      id,
+      user.id,
+      user.employeeId,
+      clean,
+      type,
+      content.length,
+      content,
+    ]);
+    return { id, name: clean, type, size: content.length };
+  });
+
+  app.get<{ Params: { id: string }; Querystring: { download?: string } }>('/api/attachments/:id', { preHandler: requireUser }, async (req, reply) => {
+    const user = req.user!;
+    const row = (
+      await db.query<{ name: string; type: string; content: Buffer; user_id: string | null; employee_id: string | null }>(
+        'SELECT name, type, content, user_id, employee_id FROM attachments WHERE id = $1',
+        [req.params.id],
+      )
+    ).rows[0];
+    // Employees open what they uploaded, and documents a supervisor attached to their own leave.
+    const onMyLeave = async () =>
+      !!user.employeeId &&
+      (await db.query(`SELECT 1 FROM leaves WHERE employee_id = $1 AND data->'attachments' @> jsonb_build_array(jsonb_build_object('id', $2::text))`, [user.employeeId, req.params.id])).rowCount! > 0;
+    const allowed = row && (readsAllDocuments(user.role) || row.user_id === user.id || (!!user.employeeId && row.employee_id === user.employeeId) || (await onMyLeave()));
+    if (!allowed) return reply.code(404).send({ error: 'Document not found' });
+    return reply
+      .header('content-type', row.type)
+      .header('content-disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${encodeURIComponent(row.name)}"`)
+      .header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'private, no-store')
+      .send(row.content);
   });
 
   app.get('/api/events', { preHandler: requireUser }, async (req, reply) => {

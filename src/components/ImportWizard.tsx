@@ -3,10 +3,13 @@ import { useMemo, useRef, useState } from 'react';
 import { FIELDS, autoMap, exportSheet, findHeaderRow, instructionsSheet, preview, templateSheet, text, type ImportKind, type Mapping, type RowStatus } from '../domain/imports';
 import type { Employee, Leave, Position } from '../domain/types';
 import { downloadXlsx, readSpreadsheet, type Workbook } from '../lib/sheets';
-import { can, useAuth } from '../store/auth';
+import { canRun } from '../domain/permissions';
+import { useAuth } from '../store/auth';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { Badge, Button, Modal } from './ui';
+
+const IMPORT_COMMAND = { employees: 'importEmployees', positions: 'importPositions', leave: 'importLeave' } as const;
 
 const TITLE: Record<ImportKind, string> = { employees: 'Import employees', positions: 'Import positions & shifts', leave: 'Import leave' };
 const NOUN: Record<ImportKind, string> = { employees: 'employees', positions: 'positions', leave: 'leave requests' };
@@ -333,7 +336,7 @@ export function ImportExportButtons({ kind }: { kind: ImportKind }) {
       <Button onClick={() => void downloadXlsx(`${kind}-${new Date().toISOString().slice(0, 10)}.xlsx`, [{ name: NOUN[kind], data: exportSheet(kind, data) }])}>
         <Download size={14} /> Export
       </Button>
-      {can.edit(user) && (
+      {canRun(user?.role, IMPORT_COMMAND[kind]) && (
         <Button onClick={() => setOpen(true)}>
           <Upload size={14} /> Import
         </Button>
