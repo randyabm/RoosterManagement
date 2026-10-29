@@ -95,7 +95,9 @@ export function generateRoster(data: AppData, periodStart: ISODate): { shifts: S
     }
   }
 
-  const idx = new RosterIndex(data, [...outside, ...kept]);
+  // Only shifts near the period can affect rest, consecutive-day and weekly checks; older history just slows the index down.
+  const near = outside.filter((s) => s.date >= addDays(periodStart, -14) && s.date <= addDays(periodEnd, 14));
+  const idx = new RosterIndex(data, [...near, ...kept]);
   const report: GenerationReport = {
     periodStart,
     totalSlots: slots.length + kept.filter((k) => !k.training).length,
@@ -156,6 +158,19 @@ export function generateRoster(data: AppData, periodStart: ISODate): { shifts: S
       ];
 
   for (const phase of phases) {
+    // A pair's evaluation and score only depend on that employee's own shifts, so after each assignment
+    // only the pairs of the person who got the shift are recalculated (null = not allowed).
+    const cache = new Map<string, Map<string, number | null>>();
+    const scoreOf = (emp: Employee, slot: Shift, scarcity: number) => {
+      let byEmp = cache.get(emp.id);
+      if (!byEmp) cache.set(emp.id, (byEmp = new Map()));
+      let score = byEmp.get(slot.id);
+      if (score === undefined) {
+        score = isOk(idx.evaluate(emp, slot, phase.cap)) ? scorePair(idx, emp, slot, phase.cap, scarcity) : null;
+        byEmp.set(slot.id, score);
+      }
+      return score;
+    };
     for (;;) {
       let best: { slot: Shift; emp: Employee; score: number } | null = null;
       for (const slot of slots) {
@@ -164,9 +179,8 @@ export function generateRoster(data: AppData, periodStart: ISODate): { shifts: S
         const scarcity = Math.max(1, pool.length);
         for (const emp of pool) {
           if (!phase.contracts.includes(emp.contractType)) continue;
-          const ev = idx.evaluate(emp, slot, phase.cap);
-          if (!isOk(ev)) continue;
-          const score = scorePair(idx, emp, slot, phase.cap, scarcity);
+          const score = scoreOf(emp, slot, scarcity);
+          if (score === null) continue;
           if (!best || score > best.score || (score === best.score && tieBreak(emp, slot, best))) {
             best = { slot, emp, score };
           }
@@ -174,6 +188,7 @@ export function generateRoster(data: AppData, periodStart: ISODate): { shifts: S
       }
       if (!best) break;
       idx.assign(best.slot, best.emp.id);
+      cache.delete(best.emp.id);
     }
   }
 

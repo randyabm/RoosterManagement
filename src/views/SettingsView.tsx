@@ -1,4 +1,4 @@
-import { Download, Plus, RotateCcw, Trash2, Upload } from 'lucide-react';
+import { Download, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useRef } from 'react';
 import { weekdayOf } from '../domain/dates';
 import { CONTRACT_LABEL } from '../domain/rules';
@@ -11,12 +11,11 @@ import { AccountSection, UsersSection } from './UsersSection';
 
 export function SettingsView() {
   const data = useData();
-  const { settings: s, holidays } = data;
-  const { setSettings, setHolidays } = useStore.getState();
+  const { settings: s } = data;
+  const { setSettings } = useStore.getState();
   const fileRef = useRef<HTMLInputElement>(null);
   const user = useAuth((a) => a.user);
   const isAdmin = can.admin(user);
-  const canEdit = can.edit(user);
 
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -143,35 +142,6 @@ export function SettingsView() {
 
       </fieldset>
 
-      <fieldset disabled={!canEdit}>
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-slate-900">Public holidays</h2>
-          <Button size="sm" onClick={() => setHolidays([...holidays, { date: new Date().toISOString().slice(0, 10), name: 'Public holiday', closed: false }])}>
-            <Plus size={13} /> Add
-          </Button>
-        </div>
-        <div className="space-y-2">
-          {holidays.map((h, i) => {
-            const upd = (patch: Partial<typeof h>) => setHolidays(holidays.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-            return (
-              <div key={i} className="flex items-center gap-2">
-                <input type="date" value={h.date} onChange={(e) => upd({ date: e.target.value })} />
-                <LazyInput className="flex-1" value={h.name} onCommit={(v) => upd({ name: v })} />
-                <label className="flex items-center gap-1.5 text-xs text-slate-600">
-                  <input type="checkbox" checked={h.closed} onChange={(e) => upd({ closed: e.target.checked })} /> Closed
-                </label>
-                <Button size="sm" variant="ghost" onClick={() => setHolidays(holidays.filter((_, j) => j !== i))} aria-label="Remove">
-                  <Trash2 size={14} />
-                </Button>
-              </div>
-            );
-          })}
-          {!holidays.length && <p className="text-xs text-slate-400">No public holidays.</p>}
-        </div>
-        <p className="mt-2 text-xs text-slate-500">Days marked as closed generate no shifts. Public holidays vary by state; add the ones for your state.</p>
-      </section>
-      </fieldset>
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="mb-1 text-sm font-semibold text-slate-900">Data</h2>

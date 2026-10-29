@@ -1,5 +1,5 @@
 import { GraduationCap, Lock } from 'lucide-react';
-import type { Employee, Position, Shift } from '../../domain/types';
+import type { AppData, Employee, Holiday, ISODate, Position, Shift } from '../../domain/types';
 import { firstName } from '../../components/ui';
 
 export function ShiftChip({
@@ -73,3 +73,10 @@ export function ShiftChip({
     </button>
   );
 }
+
+export const holidayOn = (data: AppData, date: ISODate): Holiday | undefined => data.holidays.find((h) => h.date === date);
+
+/** Public holiday columns stand out in every roster grid: a tinted header and a lighter tint down the column. */
+export const HOLIDAY_HEAD = 'bg-amber-100 text-amber-900';
+export const HOLIDAY_CELL = 'bg-amber-50';
+export const holidayTitle = (h: Holiday) => `Public holiday: ${h.name}${h.closed ? ' (closed)' : ''}`;

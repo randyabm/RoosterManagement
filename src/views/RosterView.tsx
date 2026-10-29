@@ -1,4 +1,4 @@
-import { CalendarDays, ChevronLeft, ChevronRight, Eraser, GitCompare, LayoutGrid, Send, Sparkles, TriangleAlert, Users } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, Eraser, GitCompare, LayoutGrid, Send, Sheet, Sparkles, TriangleAlert, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { addDays, fmtDay, fmtHours, fmtShort, inRange, periodStartFor, rangeDays, todayISO } from '../domain/dates';
 import type { GenerationReport } from '../domain/generator';
@@ -15,6 +15,7 @@ import { PlanVsActual } from './roster/PlanVsActual';
 import { DayTimeline } from './roster/DayTimeline';
 import { EmployeesGrid } from './roster/EmployeesGrid';
 import { PositionsGrid } from './roster/PositionsGrid';
+import { SheetGrid } from './roster/SheetGrid';
 
 type Range = 'week1' | 'week2' | 'all';
 
@@ -32,13 +33,13 @@ export function RosterView() {
   const published = latestVersion(data, periodStart);
   const [publishing, setPublishing] = useState(false);
   const [publishNote, setPublishNote] = useState('');
-  const [range, setRange] = useState<Range>(() => (inRange(today, addDays(periodStart, 7), periodEnd) ? 'week2' : 'week1'));
+  const [range, setRange] = useState<Range>(() => (mode === 'sheet' ? 'all' : inRange(today, addDays(periodStart, 7), periodEnd) ? 'week2' : 'week1'));
   const [day, setDay] = useState<ISODate>(() => (inRange(today, periodStart, periodEnd) ? today : periodStart));
   const [openShift, setOpenShift] = useState<string | null>(null);
   const [report, setReport] = useState<GenerationReport | null>(null);
   const [confirmGen, setConfirmGen] = useState(false);
   const [quick, setQuick] = useState<{ employeeId: string; date: ISODate } | null>(null);
-  const [alertsOpen, setAlertsOpen] = useState(true);
+  const [alertsOpen, setAlertsOpen] = useState(false);
 
   const allDays = rangeDays(periodStart, periodDays);
   const days = range === 'all' ? allDays : range === 'week1' ? allDays.slice(0, 7) : allDays.slice(7, 14);
@@ -92,13 +93,18 @@ export function RosterView() {
               [
                 ['positions', 'Positions', LayoutGrid],
                 ['employees', 'Employees', Users],
+                ['sheet', 'Roster sheet', Sheet],
                 ['day', 'Day', CalendarDays],
                 ['compare', 'Plan vs actual', GitCompare],
               ] as const
             ).map(([m, label, Icon]) => (
               <button
                 key={m}
-                onClick={() => setMode(m)}
+                onClick={() => {
+                  setMode(m);
+                  // The sheet reads like the printed roster: the whole fortnight at once.
+                  if (m === 'sheet') setRange('all');
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium ${mode === m ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`}
               >
                 <Icon size={14} /> {label}
@@ -199,6 +205,8 @@ export function RosterView() {
               setMode('day');
             }}
           />
+        ) : mode === 'sheet' ? (
+          <SheetGrid data={data} idx={idx} days={days} today={today} conflicts={conflicts} onOpenShift={setOpenShift} onEmptyCell={(employeeId, date) => setQuick({ employeeId, date })} />
         ) : mode === 'employees' ? (
           <EmployeesGrid data={data} idx={idx} days={days} today={today} conflicts={conflicts} onOpenShift={setOpenShift} onEmptyCell={(employeeId, date) => setQuick({ employeeId, date })} />
         ) : (
@@ -207,7 +215,7 @@ export function RosterView() {
 
         <Legend />
 
-        <details className="rounded-xl border border-slate-200 bg-white xl:hidden" open={issues.some((i) => i.severity === 'high')}>
+        <details className="rounded-xl border border-slate-200 bg-white xl:hidden">
           <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold text-slate-900">Alerts ({issues.length})</summary>
           <AlertList issues={issues} onOpenShift={setOpenShift} />
         </details>
@@ -216,12 +224,18 @@ export function RosterView() {
       {/* Alerts */}
       <aside className={`hidden shrink-0 xl:block ${alertsOpen ? 'w-80' : 'w-10'}`}>
         <div className="sticky top-4 rounded-xl border border-slate-200 bg-white">
-          <button className="flex w-full items-center gap-2 border-b border-slate-200 px-3 py-2.5 text-sm font-semibold text-slate-900" onClick={() => setAlertsOpen((v) => !v)}>
+          <button
+            className={`flex w-full items-center gap-2 border-b border-slate-200 py-2.5 text-sm font-semibold text-slate-900 ${alertsOpen ? 'px-3' : 'flex-col px-0'}`}
+            onClick={() => setAlertsOpen((v) => !v)}
+            title={alertsOpen ? 'Hide alerts' : `Show alerts (${issues.length})`}
+          >
             <TriangleAlert size={16} className={issues.length ? 'text-amber-500' : 'text-slate-400'} />
-            {alertsOpen && (
+            {alertsOpen ? (
               <>
                 Alerts <Badge color={issues.some((i) => i.severity === 'high') ? 'red' : 'slate'}>{issues.length}</Badge>
               </>
+            ) : (
+              issues.length > 0 && <span className={`text-[10px] font-bold ${issues.some((i) => i.severity === 'high') ? 'text-red-600' : 'text-slate-500'}`}>{issues.length}</span>
             )}
           </button>
           {alertsOpen && <AlertList issues={issues} onOpenShift={setOpenShift} />}

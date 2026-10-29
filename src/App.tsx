@@ -1,4 +1,4 @@
-import { Briefcase, CalendarClock, CalendarRange, ClipboardList, History, LogOut, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
+import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LogOut, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
 import { useEffect, useMemo, type ComponentType } from 'react';
 import { periodStartFor, todayISO } from './domain/dates';
 import { findIssues } from './domain/issues';
@@ -8,6 +8,8 @@ import { subscribeToChanges, useStore } from './store/useStore';
 import { AuthScreen } from './views/AuthScreen';
 import { useUi, type View } from './store/ui';
 import { HistoryView } from './views/HistoryView';
+import { HolidaysView } from './views/HolidaysView';
+import { PlanningView } from './views/PlanningView';
 import { LogView } from './views/LogView';
 import { EmployeesView } from './views/EmployeesView';
 import { LeaveView } from './views/LeaveView';
@@ -18,12 +20,14 @@ import { SettingsView } from './views/SettingsView';
 
 const NAV: { id: View; label: string; icon: ComponentType<{ size?: number }> }[] = [
   { id: 'roster', label: 'Roster', icon: CalendarRange },
+  { id: 'planning', label: 'Planning', icon: CalendarCog },
   { id: 'log', label: 'Incident log', icon: ClipboardList },
   { id: 'history', label: 'History', icon: History },
   { id: 'employees', label: 'Employees', icon: Users },
   { id: 'positions', label: 'Positions', icon: Briefcase },
   { id: 'recurring', label: 'Fixed shifts', icon: Repeat },
   { id: 'leave', label: 'Leave', icon: Plane },
+  { id: 'holidays', label: 'Public holidays', icon: CalendarHeart },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
@@ -50,6 +54,9 @@ export default function App() {
 function Shell({ user }: { user: User }) {
   const view = useUi((u) => u.view);
   const setView = useUi((u) => u.setView);
+  const collapsed = useUi((u) => u.navCollapsed);
+  // Labels only show on wide screens, and never while the navigation is collapsed.
+  const wide = (cls: 'md:block' | 'md:inline') => (collapsed ? 'hidden' : `hidden ${cls}`);
   const data = useData();
   const uncovered = useMemo(() => {
     const ps = periodStartFor(todayISO(), data.settings.periodAnchor, data.settings.periodDays);
@@ -58,10 +65,10 @@ function Shell({ user }: { user: User }) {
 
   return (
     <div className="flex min-h-full">
-      <nav className="sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-slate-200 bg-white md:w-56">
+      <nav className={`sticky top-0 flex h-screen w-16 shrink-0 flex-col border-r border-slate-200 bg-white ${collapsed ? '' : 'md:w-56'}`}>
         <div className="flex items-center gap-2 px-4 py-4">
           <CalendarClock className="shrink-0 text-blue-600" size={22} />
-          <div className="hidden min-w-0 md:block">
+          <div className={`min-w-0 ${wide('md:block')}`}>
             <div className="text-sm font-bold leading-tight text-slate-900">Roster Manager</div>
             <div className="truncate text-[11px] text-slate-500">{data.settings.businessName}</div>
           </div>
@@ -77,15 +84,24 @@ function Shell({ user }: { user: User }) {
               title={label}
             >
               <Icon size={18} />
-              <span className="hidden flex-1 text-left md:inline">{label}</span>
+              <span className={`flex-1 text-left ${wide('md:inline')}`}>{label}</span>
               {id === 'roster' && uncovered > 0 && (
-                <span className="hidden rounded-full bg-red-500 px-1.5 text-[10px] font-bold text-white md:inline">{uncovered}</span>
+                <span className={`rounded-full bg-red-500 px-1.5 text-[10px] font-bold text-white ${wide('md:inline')}`}>{uncovered}</span>
               )}
             </button>
           ))}
         </div>
+        <div className="px-2 pb-1">
+          <button
+            onClick={() => useUi.getState().toggleNav()}
+            className="hidden w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 md:flex"
+            title={collapsed ? 'Expand menu' : 'Collapse menu'}
+          >
+            {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />} <span className={wide('md:inline')}>Collapse menu</span>
+          </button>
+        </div>
         <div className="border-t border-slate-200 px-2 py-3">
-          <div className="hidden px-2 md:block">
+          <div className={`px-2 ${wide('md:block')}`}>
             <div className="truncate text-xs font-medium text-slate-800">{user.name}</div>
             <div className="text-[10px] capitalize text-slate-400">{user.role}</div>
           </div>
@@ -94,7 +110,7 @@ function Shell({ user }: { user: User }) {
             className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900"
             title="Sign out"
           >
-            <LogOut size={15} /> <span className="hidden md:inline">Sign out</span>
+            <LogOut size={15} /> <span className={wide('md:inline')}>Sign out</span>
           </button>
         </div>
       </nav>
@@ -102,12 +118,14 @@ function Shell({ user }: { user: User }) {
         {user.role === 'viewer' && <p className="mb-4 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">You have read-only access.</p>}
         <ErrorBanner />
         {view === 'roster' && <RosterView />}
+        {view === 'planning' && <PlanningView />}
         {view === 'log' && <LogView />}
         {view === 'history' && <HistoryView />}
         {view === 'employees' && <EmployeesView />}
         {view === 'positions' && <PositionsView />}
         {view === 'recurring' && <RecurringView />}
         {view === 'leave' && <LeaveView />}
+        {view === 'holidays' && <HolidaysView />}
         {view === 'settings' && <SettingsView />}
       </main>
     </div>

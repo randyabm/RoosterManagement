@@ -1,7 +1,7 @@
 import { fmtShort, WEEKDAY_SHORT, weekdayOf } from '../../domain/dates';
 import type { RosterIndex } from '../../domain/rules';
 import type { AppData, ISODate, Shift } from '../../domain/types';
-import { ShiftChip } from './shared';
+import { HOLIDAY_CELL, HOLIDAY_HEAD, holidayOn, holidayTitle, ShiftChip } from './shared';
 
 interface Props {
   data: AppData;
@@ -30,17 +30,18 @@ export function PositionsGrid({ data, idx, days, today, conflicts, onOpenShift, 
             // Trainees are extra people: they don't count as needed or covered.
             const list = byDay.get(d)!.filter((s) => !s.training);
             const covered = list.filter((s) => s.employeeId || s.tempWorker).length;
-            const holiday = data.holidays.find((h) => h.date === d);
+            const holiday = holidayOn(data, d);
             return (
               <button
                 key={d}
                 onClick={() => onOpenDay(d)}
-                className={`border-l border-slate-200 px-2 py-1.5 text-left hover:bg-slate-100 ${d === today ? 'bg-blue-50' : ''}`}
+                title={holiday ? holidayTitle(holiday) : undefined}
+                className={`border-l border-slate-200 px-2 py-1.5 text-left hover:brightness-95 ${holiday ? HOLIDAY_HEAD : d === today ? 'bg-blue-50' : ''}`}
               >
-                <div className={`text-xs font-semibold ${d === today ? 'text-blue-700' : 'text-slate-700'}`}>
+                <div className={`text-xs font-semibold ${holiday ? '' : d === today ? 'text-blue-700' : 'text-slate-700'}`}>
                   {WEEKDAY_SHORT[weekdayOf(d)]} {fmtShort(d)}
                 </div>
-                <div className={`text-[10px] ${covered < list.length ? 'font-semibold text-red-600' : 'text-slate-400'}`}>
+                <div className={`truncate text-[10px] ${covered < list.length ? 'font-semibold text-red-600' : holiday ? 'font-medium' : 'text-slate-400'}`}>
                   {holiday ? `${holiday.name}${holiday.closed ? ' · closed' : ''}` : `${covered}/${list.length} covered`}
                 </div>
               </button>
@@ -77,7 +78,7 @@ export function PositionsGrid({ data, idx, days, today, conflicts, onOpenShift, 
                     return (
                       <div
                         key={d}
-                        className={`flex flex-col gap-1 border-l border-slate-100 p-1 ${d < today ? 'opacity-60' : ''} ${d === today ? 'bg-blue-50/40' : ''} ${
+                        className={`flex flex-col gap-1 border-l border-slate-100 p-1 ${d < today ? 'opacity-60' : ''} ${holidayOn(data, d) ? HOLIDAY_CELL : d === today ? 'bg-blue-50/40' : ''} ${
                           !scheduledDay && list.length === 0 ? 'hatched' : ''
                         }`}
                       >

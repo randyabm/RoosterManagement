@@ -7,6 +7,7 @@ import { LoadBar } from '../../components/LoadBar';
 import { Button, ContractBadge, Field, Modal } from '../../components/ui';
 import { weekLoad } from '../../store/hooks';
 import { useStore } from '../../store/useStore';
+import { HOLIDAY_HEAD, holidayOn, holidayTitle } from './shared';
 
 export function DayTimeline({
   data,
@@ -39,10 +40,16 @@ export function DayTimeline({
   const working = [...new Set(shifts.map((s) => s.employeeId).filter(Boolean) as string[])].map((id) => idx.empById.get(id)!).filter(Boolean);
   const onLeave = data.leaves.filter((l) => date >= l.start && date <= l.end);
   const hoursTotal = shifts.reduce((a, s) => a + shiftHours(s), 0);
+  const holiday = holidayOn(data, date);
 
   return (
     <div className="grid gap-4 2xl:grid-cols-[1fr_320px]">
       <div className="rounded-xl border border-slate-200 bg-white p-4">
+        {holiday && (
+          <div className={`mb-3 rounded-md px-3 py-1.5 text-xs font-medium ${HOLIDAY_HEAD}`}>
+            {holidayTitle(holiday)}
+          </div>
+        )}
         <div className="mb-3 flex items-center justify-between">
           <div className="text-sm text-slate-500">
             {shifts.filter((s) => !s.training).length} shifts · {fmtHours(hoursTotal)} · {shifts.filter((s) => !s.employeeId && !s.tempWorker).length} vacant

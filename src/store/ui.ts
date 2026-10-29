@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import type { ISODate } from '../domain/types';
 
-export type View = 'roster' | 'log' | 'history' | 'employees' | 'positions' | 'recurring' | 'leave' | 'settings';
-export type RosterMode = 'positions' | 'employees' | 'day' | 'compare';
+export type View = 'roster' | 'planning' | 'log' | 'history' | 'employees' | 'positions' | 'recurring' | 'leave' | 'holidays' | 'settings';
+export type RosterMode = 'positions' | 'employees' | 'sheet' | 'day' | 'compare';
+export type SheetDetail = 'compact' | 'detailed';
 
 /** Navigation state shared between pages (not persisted). */
 interface Ui {
@@ -10,9 +11,15 @@ interface Ui {
   /** null = the period containing today. */
   periodStart: ISODate | null;
   rosterMode: RosterMode;
+  /** How much the roster sheet shows in each cell. */
+  sheetDetail: SheetDetail;
+  /** Left navigation shrunk to icons only. */
+  navCollapsed: boolean;
   setView(v: View): void;
   setPeriod(p: ISODate | null): void;
   setRosterMode(m: RosterMode): void;
+  setSheetDetail(d: SheetDetail): void;
+  toggleNav(): void;
   openPeriod(p: ISODate, mode: RosterMode): void;
 }
 
@@ -20,8 +27,12 @@ export const useUi = create<Ui>()((set) => ({
   view: 'roster',
   periodStart: null,
   rosterMode: 'positions',
+  sheetDetail: 'compact',
+  navCollapsed: false,
   setView: (view) => set({ view }),
   setPeriod: (periodStart) => set({ periodStart }),
   setRosterMode: (rosterMode) => set({ rosterMode }),
+  setSheetDetail: (sheetDetail) => set({ sheetDetail }),
+  toggleNav: () => set((u) => ({ navCollapsed: !u.navCollapsed })),
   openPeriod: (periodStart, rosterMode) => set({ view: 'roster', periodStart, rosterMode }),
 }));

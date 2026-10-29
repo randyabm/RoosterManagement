@@ -3,7 +3,7 @@ import { CONTRACT_LABEL, CONTRACT_RANK, LEAVE_INFO, leavesFor, type RosterIndex 
 import type { AppData, ContractType, ISODate } from '../../domain/types';
 import { LoadBar } from '../../components/LoadBar';
 import { weekLoad } from '../../store/hooks';
-import { ShiftChip } from './shared';
+import { HOLIDAY_CELL, HOLIDAY_HEAD, holidayOn, holidayTitle, ShiftChip } from './shared';
 
 interface Props {
   data: AppData;
@@ -34,11 +34,19 @@ export function EmployeesGrid({ data, idx, days, today, conflicts, onOpenShift, 
               Hours wk {fmtShort(w)}
             </div>
           ))}
-          {days.map((d) => (
-            <div key={d} className={`border-l border-slate-200 px-2 py-2 text-xs font-semibold ${d === today ? 'bg-blue-50 text-blue-700' : 'text-slate-700'}`}>
-              {WEEKDAY_SHORT[weekdayOf(d)]} {fmtShort(d)}
-            </div>
-          ))}
+          {days.map((d) => {
+            const holiday = holidayOn(data, d);
+            return (
+              <div
+                key={d}
+                title={holiday ? holidayTitle(holiday) : undefined}
+                className={`border-l border-slate-200 px-2 py-2 text-xs font-semibold ${holiday ? HOLIDAY_HEAD : d === today ? 'bg-blue-50 text-blue-700' : 'text-slate-700'}`}
+              >
+                {WEEKDAY_SHORT[weekdayOf(d)]} {fmtShort(d)}
+                {holiday && <div className="truncate text-[10px] font-medium">{holiday.name}</div>}
+              </div>
+            );
+          })}
         </div>
 
         {groups.map((g) => {
@@ -72,7 +80,7 @@ export function EmployeesGrid({ data, idx, days, today, conflicts, onOpenShift, 
                         key={d}
                         onClick={() => !shifts.length && !leave && onEmptyCell(e.id, d)}
                         className={`flex min-h-10 flex-col gap-1 border-l border-slate-100 p-1 ${d < today ? 'opacity-60' : ''} ${
-                          d === today ? 'bg-blue-50/40' : ''
+                          holidayOn(data, d) ? HOLIDAY_CELL : d === today ? 'bg-blue-50/40' : ''
                         } ${unavailable && !shifts.length ? 'hatched' : ''} ${!shifts.length && !leave ? 'cursor-pointer hover:bg-slate-50' : ''}`}
                         title={unavailable ? 'Not available this day' : undefined}
                       >
