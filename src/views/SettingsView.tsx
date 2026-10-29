@@ -1,5 +1,6 @@
 import { Download, RotateCcw, Trash2, Upload } from 'lucide-react';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../api';
 import { weekdayOf } from '../domain/dates';
 import { CONTRACT_LABEL } from '../domain/rules';
 import type { AppData, ContractRule, ContractType } from '../domain/types';
@@ -8,6 +9,8 @@ import { useData } from '../store/hooks';
 import { can, useAuth } from '../store/auth';
 import { useStore } from '../store/useStore';
 import { AccountSection, UsersSection } from './UsersSection';
+import { NotificationsCard } from '../components/NotificationsCard';
+import { AiSettingsSection } from './AiSettingsSection';
 
 export function SettingsView() {
   const data = useData();
@@ -41,6 +44,7 @@ export function SettingsView() {
     <div className="max-w-3xl space-y-6">
       <PageHeader title="Settings" subtitle="General roster rules, users and data." />
       <AccountSection />
+      <NotificationsCard hint="Get notified on this device when someone reports sick or doesn't show up, and when an offered shift is taken." />
       {isAdmin && <UsersSection />}
       {!isAdmin && <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">Only admins can change the roster rules below.</p>}
 
@@ -78,6 +82,7 @@ export function SettingsView() {
             <LazyInput type="number" min={0} max={31} value={s.sickCertificateDays} onCommit={(v) => setSettings({ sickCertificateDays: Number(v) || 0 })} />
           </Field>
         </div>
+        {!isAdmin && <AiStatus />}
         <label className="mt-4 flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-0.5" checked={s.extraHoursBeforeCasuals} onChange={(e) => setSettings({ extraHoursBeforeCasuals: e.target.checked })} />
           <span>
@@ -146,6 +151,8 @@ export function SettingsView() {
       </fieldset>
 
 
+      {isAdmin && <AiSettingsSection />}
+
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="mb-1 text-sm font-semibold text-slate-900">Data</h2>
         <p className="mb-4 text-xs text-slate-500">Data is stored on the server and shared by every user. Export a backup any time; only admins can import or clear data.</p>
@@ -178,5 +185,21 @@ export function SettingsView() {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Which service reads employees' free-text sick messages; set on the server (AI_PROVIDER, AI_MODEL, AI_BASE_URL, AI_API_KEY). */
+function AiStatus() {
+  const [info, setInfo] = useState<{ provider: 'anthropic' | 'openai' | 'rules'; model?: string; host?: string } | null>(null);
+  useEffect(() => {
+    void api<NonNullable<typeof info>>('/api/ai/status').then(setInfo, () => setInfo(null));
+  }, []);
+  if (!info) return null;
+  const label =
+    info.provider === 'anthropic' ? `Claude · ${info.model}` : info.provider === 'openai' ? `${info.model ?? '?'} · ${info.host ?? 'OpenAI-compatible API'}` : 'Built-in rules (no AI service configured)';
+  return (
+    <p className="mt-3 text-xs text-slate-500">
+      Free-text sick messages are read by: <b className="text-slate-700">{label}</b>. An admin can change this in Settings.
+    </p>
   );
 }

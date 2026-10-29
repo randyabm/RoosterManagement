@@ -153,6 +153,16 @@ export interface Shift {
    * they don't count towards covering the position, but they are paid hours for the trainee.
    */
   training?: { trainerShiftId: string };
+  /** A vacant shift offered to employees through the app; the first one to accept gets it. */
+  offer?: ShiftOffer;
+}
+
+export interface ShiftOffer {
+  at: string;
+  by?: string;
+  /** Employee ids it was offered to. */
+  to: string[];
+  declined?: string[];
 }
 
 export interface Holiday {

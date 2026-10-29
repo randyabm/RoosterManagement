@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Clock, GraduationCap, History, Lock, LockOpen, LogOut, Phone, Search, Trash2, TriangleAlert, UserMinus, UserPlus, UserX, XCircle } from 'lucide-react';
+import { ArrowRightLeft, Clock, GraduationCap, History, Lock, LockOpen, LogOut, Phone, Search, Send, Trash2, TriangleAlert, UserMinus, UserPlus, UserX, XCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { addDays, diffDays, fmtDay, fmtHours } from '../domain/dates';
 import { INCIDENT_LABEL } from '../domain/history';
@@ -326,6 +326,8 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
           <section className="space-y-4">
             <h3 className="text-sm font-semibold text-slate-900">Options to cover this shift</h3>
 
+            {vacant && !shift.tempWorker && !shift.training && can('offerShift') && <OfferSection shift={shift} candidates={suggestions.direct} />}
+
             <div>
               <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Call someone available ({suggestions.direct.length})</div>
               {suggestions.direct.length === 0 && <p className="text-sm text-slate-500">No trained staff available without breaking a rule.</p>}
@@ -517,6 +519,87 @@ function CandidateCard({ c, best, hours, onAssign }: { c: Candidate; best?: bool
             <div key={h.shift.id}>→ {h.text}</div>
           ))}
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Offer the vacant shift through the app: the chosen people get a notification and the first one to accept gets it
+ * (the rules are checked again when they accept).
+ */
+function OfferSection({ shift, candidates }: { shift: Shift; candidates: Candidate[] }) {
+  const data = useData();
+  const name = (id: string) => data.employees.find((e) => e.id === id)?.name ?? '?';
+  const offer = shift.offer;
+  const [picked, setPicked] = useState<Set<string>>(() => new Set(candidates.slice(0, 5).map((c) => c.employee.id)));
+  const [open, setOpen] = useState(!offer);
+  const [busy, setBusy] = useState(false);
+  const toggle = (id: string) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+  return (
+    <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3">
+      <div className="flex items-center gap-2">
+        <Send size={14} className="text-blue-700" />
+        <div className="flex-1 text-xs font-semibold uppercase tracking-wide text-blue-900">Offer through the app</div>
+        {offer && !open && (
+          <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
+            Offer to more
+          </Button>
+        )}
+      </div>
+      {offer && (
+        <div className="mt-2 text-xs text-slate-600">
+          Offered {new Date(offer.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
+          {offer.by ? ` by ${offer.by}` : ''} to{' '}
+          {offer.to.map((id, i) => (
+            <span key={id}>
+              {i > 0 && ', '}
+              <span className={offer.declined?.includes(id) ? 'text-slate-400 line-through' : 'font-medium text-slate-800'}>{name(id)}</span>
+            </span>
+          ))}
+          . {offer.declined?.length === offer.to.length ? 'Everyone declined.' : 'Waiting for someone to accept.'}
+        </div>
+      )}
+      {open && (
+        <>
+          {!candidates.length ? (
+            <p className="mt-2 text-xs text-slate-500">Nobody can take this shift without breaking a rule.</p>
+          ) : (
+            <div className="mt-2 space-y-1">
+              {candidates.slice(0, 10).map((c) => (
+                <label key={c.employee.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={picked.has(c.employee.id)} onChange={() => toggle(c.employee.id)} />
+                  <span className="flex-1">{c.employee.name}</span>
+                  <span className="text-xs text-slate-500">{CATEGORY_LABEL[c.category]}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          {candidates.length > 0 && <div className="mt-2 flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!picked.size || busy}
+              onClick={async () => {
+                setBusy(true);
+                try {
+                  await useStore.getState().offerShift(shift.id, [...new Set([...(offer?.to ?? []), ...picked])]);
+                  setOpen(false);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              <Send size={13} /> Offer to {picked.size}
+            </Button>
+            <span className="text-[11px] text-slate-500">They get a notification if they use the app; the first to accept gets the shift.</span>
+          </div>}
+        </>
       )}
     </div>
   );

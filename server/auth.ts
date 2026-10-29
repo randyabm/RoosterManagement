@@ -16,10 +16,13 @@ export interface User {
   active: boolean;
   /** The employee record of an employee account. */
   employeeId: string | null;
+  /** Verified mobile number (E.164), used to recognise messages from this person. */
+  phone: string | null;
 }
 
 /** Columns that make up a `User`. */
-export const USER_COLUMNS = 'u.id, u.email, u.name, u.role, u.active, u.employee_id AS "employeeId"';
+export const USER_COLUMNS = `u.id, u.email, u.name, u.role, u.active, u.employee_id AS "employeeId",
+  CASE WHEN u.phone_verified_at IS NOT NULL THEN u.phone END AS phone`;
 
 export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);

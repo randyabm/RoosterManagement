@@ -12,6 +12,8 @@ export interface User {
   role: Role;
   active: boolean;
   employeeId: string | null;
+  /** Verified mobile number, or null. */
+  phone: string | null;
 }
 
 interface Auth {
@@ -21,6 +23,8 @@ interface Auth {
   login(email: string, password: string): Promise<void>;
   setup(name: string, email: string, password: string, demo: boolean): Promise<void>;
   logout(): Promise<void>;
+  /** Updates the signed-in user after a change to their own account (e.g. a verified phone). */
+  patchUser(patch: Partial<User>): void;
 }
 
 export const useAuth = create<Auth>()((set) => ({
@@ -42,6 +46,7 @@ export const useAuth = create<Auth>()((set) => ({
     const { user } = await api<{ user: User }>('/api/auth/setup', { name, email, password, demo });
     set({ user, status: 'ready' });
   },
+  patchUser: (patch) => set((a) => ({ user: a.user ? { ...a.user, ...patch } : a.user })),
   logout: async () => {
     await api('/api/auth/logout', {});
     set({ user: null, status: 'login' });

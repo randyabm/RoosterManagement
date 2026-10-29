@@ -11,7 +11,8 @@ export function visibleTo(data: AppData, employeeId: string | null): AppData {
     positions: data.positions,
     holidays: data.holidays,
     employees: data.employees.filter((e) => mine(e.id)),
-    shifts: data.shifts.filter((s) => mine(s.employeeId)),
+    // Their shifts, plus vacant shifts offered to them.
+    shifts: data.shifts.filter((s) => mine(s.employeeId) || (!s.employeeId && !s.tempWorker && !!employeeId && !!s.offer?.to.includes(employeeId))),
     leaves: data.leaves.filter((l) => mine(l.employeeId)),
     recurring: data.recurring.filter((r) => mine(r.employeeId)),
     incidents: data.incidents.filter((i) => mine(i.employeeId)),

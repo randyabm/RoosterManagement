@@ -38,9 +38,10 @@ const SUPERVISOR_COMMANDS: CommandType[] = [
   'addNote',
   'reportSick',
   'attachToLeave',
+  'offerShift',
 ];
 
-const EMPLOYEE_COMMANDS: CommandType[] = ['reportSick', 'attachToLeave'];
+const EMPLOYEE_COMMANDS: CommandType[] = ['reportSick', 'attachToLeave', 'acceptOffer', 'declineOffer'];
 
 export function canRun(role: Role | undefined, command: CommandType): boolean {
   switch (role) {

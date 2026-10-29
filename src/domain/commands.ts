@@ -2,7 +2,7 @@ import { diffDays, fmtDay } from './dates';
 import { generateRoster, type GenerationReport } from './generator';
 import { isPublished, periodEnd, versionsOf } from './history';
 import { addDays } from './dates';
-import { LEAVE_INFO, leaveBlocksShift, shiftHours, timeLabel } from './rules';
+import { LEAVE_INFO, RosterIndex, leaveBlocksShift, shiftHours, timeLabel } from './rules';
 import { demoData, emptyData } from './seed';
 import type {
   AppData,
@@ -66,6 +66,11 @@ export type Command =
   | { type: 'reportSick'; employeeId?: string; from: ISODate; to: ISODate; note?: string; attachments?: AttachmentRef[] }
   /** Adds supporting documents (e.g. a medical certificate) to a leave record. */
   | { type: 'attachToLeave'; leaveId: string; attachments: AttachmentRef[] }
+  /** Offers a vacant shift to employees through the app (they get a notification). */
+  | { type: 'offerShift'; shiftId: string; employeeIds: string[] }
+  /** An employee takes a shift offered to them, if it's still free and no rule stops it. */
+  | { type: 'acceptOffer'; shiftId: string }
+  | { type: 'declineOffer'; shiftId: string }
   | { type: 'importEmployees'; employees: Employee[]; newPositions: Position[]; fileName?: string }
   | { type: 'importPositions'; positions: Position[]; fileName?: string }
   | { type: 'importLeave'; leaves: Leave[]; release: boolean; fileName?: string }
@@ -137,8 +142,19 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
   const shiftById = (id: string) => s.shifts.find((y) => y.id === id);
   // A trainee shift without its trainee means nothing (it was never needed to cover the position),
   // so whenever a trainee is taken off (absence, no-show, unassign…) their shift goes away.
+  // An offer ends as soon as the shift is covered, however that happened.
   const done = (patch: Partial<AppData>, result?: unknown): CommandResult => ({
-    data: { ...s, ...patch, ...(patch.shifts ? { shifts: patch.shifts.filter((x) => !(x.training && !x.employeeId)) } : {}) },
+    data: {
+      ...s,
+      ...patch,
+      ...(patch.shifts
+        ? {
+            shifts: patch.shifts
+              .filter((x) => !(x.training && !x.employeeId))
+              .map((x) => (x.offer && (x.employeeId || x.tempWorker) ? (({ offer: _, ...rest }) => rest)(x) : x)),
+          }
+        : {}),
+    },
     result,
   });
 
@@ -419,6 +435,53 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
         note: leave.note,
       });
       return done({ leaves: [...s.leaves, leave], shifts, incidents: [...s.incidents, log] }, { leaveId: leave.id, vacated });
+    }
+    case 'offerShift': {
+      const x = shiftById(cmd.shiftId);
+      if (!x || x.training) throw new CommandError('Shift not found');
+      if (x.employeeId || x.tempWorker) throw new CommandError('This shift is already covered');
+      const people = [...new Set(cmd.employeeIds)].map((id) => s.employees.find((e) => e.id === id && e.active)).filter((e) => !!e);
+      if (!people.length) throw new CommandError('Choose who to offer the shift to');
+      const offer = { at: now, ...(ctx.user ? { by: ctx.user } : {}), to: people.map((e) => e.id) };
+      const log = incident({
+        date: x.date,
+        type: 'note',
+        shiftId: x.id,
+        summary: `${where(s, x)} offered to ${people.length === 1 ? people[0].name : `${people.length} people (${people.map((e) => e.name).join(', ')})`}`,
+      });
+      return done({ shifts: s.shifts.map((y) => (y.id === x.id ? { ...y, offer } : y)), incidents: [...s.incidents, log] });
+    }
+    case 'acceptOffer': {
+      const x = shiftById(cmd.shiftId);
+      const me = s.employees.find((e) => e.id === ctx.employeeId);
+      if (!x || !me || !x.offer?.to.includes(me.id)) throw new CommandError('This shift is no longer offered to you');
+      if (x.employeeId || x.tempWorker) throw new CommandError('Someone else already took this shift');
+      const ev = new RosterIndex(s).evaluate(me, { ...x, employeeId: null }, 'max');
+      const blocked = [...ev.hard, ...ev.soft];
+      if (blocked.length) throw new CommandError(`You can't take this shift: ${blocked[0]}`);
+      const absent = x.vacatedBy?.employeeId;
+      const log = incident({
+        date: x.date,
+        type: 'cover',
+        shiftId: x.id,
+        employeeId: me.id,
+        otherEmployeeId: absent,
+        summary: `${me.name} accepted the offered shift ${where(s, x)}${absent ? ` (instead of ${name(s, absent)})` : ''}`,
+      });
+      return done(
+        {
+          shifts: s.shifts.map((y) => (y.id === x.id ? { ...y, employeeId: me.id, source: 'replacement' as const, locked: true, tempWorker: undefined } : y)),
+          incidents: [...s.incidents, log],
+        },
+        { shiftId: x.id },
+      );
+    }
+    case 'declineOffer': {
+      const x = shiftById(cmd.shiftId);
+      const me = ctx.employeeId;
+      if (!x?.offer || !me || !x.offer.to.includes(me)) throw new CommandError('This shift is no longer offered to you');
+      const declined = [...new Set([...(x.offer.declined ?? []), me])];
+      return done({ shifts: s.shifts.map((y) => (y.id === x.id ? { ...y, offer: { ...x.offer!, declined } } : y)) });
     }
     case 'attachToLeave': {
       const l = s.leaves.find((x) => x.id === cmd.leaveId);

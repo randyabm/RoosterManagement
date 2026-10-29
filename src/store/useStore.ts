@@ -74,6 +74,9 @@ interface Actions {
   deleteIncident(id: string): Promise<unknown>;
   reportSick(r: { employeeId?: string; from: ISODate; to: ISODate; note?: string; attachments?: AttachmentRef[] }): Promise<{ leaveId: string; vacated: string[] }>;
   attachToLeave(leaveId: string, attachments: AttachmentRef[]): Promise<unknown>;
+  offerShift(shiftId: string, employeeIds: string[]): Promise<unknown>;
+  acceptOffer(shiftId: string): Promise<unknown>;
+  declineOffer(shiftId: string): Promise<unknown>;
 
   resetDemo(): Promise<unknown>;
   clearAll(): Promise<unknown>;
@@ -183,6 +186,9 @@ export const useStore = create<Store>()((set) => {
     deleteIncident: (id) => run({ type: 'deleteIncident', id }),
     reportSick: (r) => run({ type: 'reportSick', ...r }),
     attachToLeave: (leaveId, attachments) => run({ type: 'attachToLeave', leaveId, attachments }),
+    offerShift: (shiftId, employeeIds) => run({ type: 'offerShift', shiftId, employeeIds }),
+    acceptOffer: (shiftId) => run({ type: 'acceptOffer', shiftId }),
+    declineOffer: (shiftId) => run({ type: 'declineOffer', shiftId }),
 
     resetDemo: () => run({ type: 'resetDemo' }),
     clearAll: () => run({ type: 'clearAll' }),

@@ -1,9 +1,12 @@
-import { CalendarClock, FileText, LogOut, Thermometer, X } from 'lucide-react';
+import { CalendarClock, CalendarPlus, FileText, LogOut, MessageSquareText, Sparkles, Thermometer, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { addDays, diffDays, fmtDay, fmtHours, fmtShort, mondayOf, todayISO } from '../domain/dates';
 import { LEAVE_INFO, leaveBlocksShift, shiftHours, sortShifts } from '../domain/rules';
-import type { Leave } from '../domain/types';
+import type { Leave, Shift } from '../domain/types';
+import { api } from '../api';
 import { LeaveDocuments } from '../components/LeaveDocuments';
+import { NotificationsCard } from '../components/NotificationsCard';
+import { PhoneCard } from '../components/PhoneCard';
 import { Badge, Button, Empty, Field, Modal } from '../components/ui';
 import { DOCUMENT_ACCEPT, fmtSize, uploadDocuments } from '../lib/documents';
 import { useAuth, type User } from '../store/auth';
@@ -20,13 +23,17 @@ export function EmployeePortal({ user }: { user: User }) {
   const me = data.employees.find((e) => e.id === user.employeeId);
   const [range, setRange] = useState<14 | 28>(14);
   const [showPast, setShowPast] = useState(false);
-  const [reporting, setReporting] = useState(false);
+  const [reporting, setReporting] = useState<Prefill | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const pos = new Map(data.positions.map((p) => [p.id, p]));
 
   const from = showPast ? addDays(today, -7) : today;
   const to = addDays(today, range - 1);
-  const shifts = sortShifts(data.shifts.filter((s) => s.date >= from && s.date <= to));
+  const mine = data.shifts.filter((s) => s.employeeId === user.employeeId);
+  const shifts = sortShifts(mine.filter((s) => s.date >= from && s.date <= to));
+  const offers = sortShifts(
+    data.shifts.filter((s) => !s.employeeId && s.date >= today && s.offer?.to.includes(user.employeeId ?? '') && !s.offer.declined?.includes(user.employeeId ?? '')),
+  );
   const weeks = [...new Set(shifts.map((s) => mondayOf(s.date)))];
   const leaves = [...data.leaves].filter((l) => l.end >= addDays(today, -60)).sort((a, b) => b.start.localeCompare(a.start));
   const pending = leaves.filter((l) => l.certificateRequired && !l.attachments?.length);
@@ -68,7 +75,10 @@ export function EmployeePortal({ user }: { user: User }) {
               </div>
             )}
 
-            <Button variant="warning" className="w-full py-3 text-base" onClick={() => setReporting(true)}>
+            {offers.length > 0 && <Offers shifts={offers} onDone={setDone} />}
+
+            <TellUs onUnderstood={setReporting} />
+            <Button variant="warning" className="w-full py-3 text-base" onClick={() => setReporting({})}>
               <Thermometer size={18} /> Report sick
             </Button>
 
@@ -146,14 +156,17 @@ export function EmployeePortal({ user }: { user: User }) {
             </section>
           </>
         )}
+        {me && <NotificationsCard hint="Get notified when your roster is published, a shift is offered to you or your shifts change." />}
+        {me && <PhoneCard />}
         <AccountSection />
       </main>
 
       {reporting && me && (
         <ReportSick
-          onClose={() => setReporting(false)}
+          prefill={reporting}
+          onClose={() => setReporting(null)}
           onDone={(msg) => {
-            setReporting(false);
+            setReporting(null);
             setDone(msg);
           }}
         />
@@ -179,12 +192,119 @@ function LeaveRow({ leave: l }: { leave: Leave }) {
   );
 }
 
-function ReportSick({ onClose, onDone }: { onClose: () => void; onDone: (message: string) => void }) {
+/** What was understood from a written message, to start the Report sick form with. */
+interface Prefill {
+  from?: string;
+  to?: string;
+  note?: string;
+  question?: string;
+  source?: 'ai' | 'rules';
+}
+
+/** "Tell us what's happening": a free-text message, read by AI (or rules) and turned into a sick report to confirm. */
+function TellUs({ onUnderstood }: { onUnderstood: (p: Prefill) => void }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <form
+      className="rounded-xl border border-slate-200 bg-white p-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError(null);
+        try {
+          const r = await api<Prefill & { isAbsence: boolean }>('/api/me/sick/interpret', { text, today: todayISO() });
+          if (!r.isAbsence) setError("That doesn't look like an absence. Use Report sick below, or write e.g. \"sick today and tomorrow\".");
+          else {
+            onUnderstood({ ...r, note: r.note ?? text.trim().slice(0, 200) });
+            setText('');
+          }
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+        <MessageSquareText size={15} /> Can't make it? Just tell us
+      </label>
+      <div className="flex gap-2">
+        <input className="min-w-0 flex-1" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Estoy enfermo, no puedo ir hoy ni mañana" maxLength={500} />
+        <Button type="submit" variant="primary" disabled={busy || !text.trim()}>
+          {busy ? 'Reading…' : 'Next'}
+        </Button>
+      </div>
+      <p className="mt-1.5 text-[11px] text-slate-400">You'll confirm the days before anything is sent.</p>
+      {error && <p className="mt-1 text-xs text-red-600">{error}</p>}
+    </form>
+  );
+}
+
+/** Vacant shifts a supervisor offered to this person: the first to accept gets it. */
+function Offers({ shifts, onDone }: { shifts: Shift[]; onDone: (msg: string) => void }) {
+  const data = useData();
+  const pos = new Map(data.positions.map((p) => [p.id, p]));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const act = async (s: Shift, accept: boolean) => {
+    setBusy(s.id);
+    setError(null);
+    try {
+      if (accept) {
+        await useStore.getState().acceptOffer(s.id);
+        onDone(`The shift on ${fmtDay(s.date)} ${s.start}–${s.end} is yours. Thank you!`);
+      } else await useStore.getState().declineOffer(s.id);
+    } catch (e) {
+      setError((e as Error).message);
+      useStore.getState().clearError();
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section className="rounded-xl border border-blue-200 bg-blue-50 p-4">
+      <h2 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-blue-900">
+        <CalendarPlus size={15} /> Shifts offered to you
+      </h2>
+      <div className="space-y-2">
+        {shifts.map((s) => {
+          const p = pos.get(s.positionId);
+          return (
+            <div key={s.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-white px-3 py-2.5">
+              <span className="h-8 w-1 shrink-0 rounded-full" style={{ background: p?.color ?? '#64748b' }} />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium text-slate-900">
+                  {fmtDay(s.date)} · {s.start}–{s.end}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {p?.name} · {shiftCode(s, p)} · {fmtHours(shiftHours(s))}
+                </div>
+              </div>
+              <div className="flex gap-1.5">
+                <Button size="sm" variant="primary" disabled={!!busy} onClick={() => void act(s, true)}>
+                  {busy === s.id ? '…' : 'Accept'}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void act(s, false)}>
+                  Decline
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {error && <p className="mt-2 text-xs text-red-600">{error}</p>}
+    </section>
+  );
+}
+
+function ReportSick({ prefill, onClose, onDone }: { prefill: Prefill; onClose: () => void; onDone: (message: string) => void }) {
   const data = useData();
   const today = todayISO();
-  const [from, setFrom] = useState(today);
-  const [to, setTo] = useState(today);
-  const [note, setNote] = useState('');
+  const [from, setFrom] = useState(prefill.from ?? today);
+  const [to, setTo] = useState(prefill.to ?? prefill.from ?? today);
+  const [note, setNote] = useState(prefill.note ?? '');
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -195,7 +315,7 @@ function ReportSick({ onClose, onDone }: { onClose: () => void; onDone: (message
   const minDays = data.settings.sickCertificateDays;
   const needsCertificate = minDays > 0 && days >= minDays;
   const probe = { start: from, end: valid ? to : from } as Leave;
-  const affected = sortShifts(data.shifts.filter((s) => valid && leaveBlocksShift(probe, s)));
+  const affected = sortShifts(data.shifts.filter((s) => valid && s.employeeId && leaveBlocksShift(probe, s)));
   const pos = new Map(data.positions.map((p) => [p.id, p]));
 
   const submit = async () => {
@@ -231,6 +351,15 @@ function ReportSick({ onClose, onDone }: { onClose: () => void; onDone: (message
         </>
       }
     >
+      {prefill.source && (
+        <div className="mb-3 flex items-start gap-1.5 rounded-md bg-blue-50 px-3 py-2 text-xs text-blue-900">
+          <Sparkles size={13} className="mt-0.5 shrink-0" />
+          <span>
+            {prefill.question ? <b>{prefill.question} </b> : 'Check the days we understood from your message. '}
+            Change them below if they're not right.
+          </span>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <Field label="First day">
           <input

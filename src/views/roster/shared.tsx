@@ -27,7 +27,7 @@ export function ShiftChip({
         onClick={onClick}
         className="w-full rounded border-2 border-dashed border-red-300 bg-red-50 px-1.5 py-1 text-left text-[11px] font-semibold text-red-600 hover:bg-red-100"
       >
-        Vacant{shift.vacatedBy ? ' (absence)' : ''}
+        Vacant{shift.offer ? ' · offered' : shift.vacatedBy ? ' (absence)' : ''}
       </button>
     );
   }

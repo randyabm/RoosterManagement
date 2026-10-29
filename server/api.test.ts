@@ -1,12 +1,16 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { RosterIndex, isOk } from '../src/domain/rules';
+import type { Employee, Shift } from '../src/domain/types';
 import { buildApp } from './app';
 import { createPool, migrate, type Db } from './db';
 
 const envFile = join(import.meta.dirname, '..', '.env');
 if (!process.env.TEST_DATABASE_URL && existsSync(envFile)) process.loadEnvFile(envFile);
 const url = process.env.TEST_DATABASE_URL;
+// Tests use the built-in rules to read sick messages, never a paid AI service.
+process.env.SICK_INTERPRETER = 'rules';
 
 // API tests need Postgres (npm run db:up). They are skipped when no test database is configured.
 describe.skipIf(!url)('API', () => {
@@ -173,6 +177,108 @@ describe.skipIf(!url)('API', () => {
     // And nobody else's leave is reachable.
     const foreign = all.leaves.find((l: { employeeId: string }) => l.employeeId !== me);
     if (foreign) expect((await command('employee', { type: 'attachToLeave', leaveId: foreign.id, attachments: [{ id: up.body.id }] })).status).toBe(400);
+  });
+
+  it('offers a shift to an employee, who sees it and accepts it', async () => {
+    const all = (await call('GET', '/api/state', 'admin')).body.data;
+    // Someone who could take a shift without breaking a rule (once it's vacant).
+    const idx = new RosterIndex(all);
+    let pick: { emp: Employee; x: Shift } | undefined;
+    for (const emp of all.employees as Employee[])
+      for (const x of all.shifts as Shift[])
+        if (!pick && x.employeeId && x.employeeId !== emp.id && !x.training && isOk(idx.evaluate(emp, { ...x, employeeId: null }, 'max'))) pick = { emp, x };
+    expect(pick).toBeDefined();
+    const { emp, x } = pick!;
+    const linked = (await call('GET', '/api/users', 'admin')).body.some((u: { employeeId: string | null }) => u.employeeId === emp.id);
+    if (!linked) expect((await call('POST', '/api/users', 'admin', { name: emp.name, email: 'taker@example.test', role: 'employee', password: 'test-password-6', employeeId: emp.id })).status).toBe(200);
+    sid.taker = (await call('POST', '/api/auth/login', undefined, { email: linked ? 'emp@example.test' : 'taker@example.test', password: linked ? 'test-password-5' : 'test-password-6' })).cookie!;
+
+    expect((await command('supervisor', { type: 'assign', shiftId: x.id, employeeId: null })).status).toBe(200);
+    expect((await command('taker', { type: 'offerShift', shiftId: x.id, employeeIds: [emp.id] })).status).toBe(403);
+    expect((await command('supervisor', { type: 'offerShift', shiftId: x.id, employeeIds: [emp.id] })).status).toBe(200);
+
+    const mine = (await call('GET', '/api/state', 'taker')).body.data;
+    expect(mine.shifts.find((s: { id: string }) => s.id === x.id)).toMatchObject({ employeeId: null, offer: { to: [emp.id] } });
+    const r = await command('taker', { type: 'acceptOffer', shiftId: x.id });
+    expect(r.body.error).toBeUndefined();
+    expect(r.body.patch.upserts.shifts[0]).toMatchObject({ id: x.id, employeeId: emp.id });
+    expect((await command('taker', { type: 'acceptOffer', shiftId: x.id })).status).toBe(400);
+  });
+
+  it('verifies a mobile number with a code', async () => {
+    expect((await call('POST', '/api/me/phone', 'employee', { phone: '12' })).status).toBe(400);
+    const start = await call('POST', '/api/me/phone', 'employee', { phone: '0412 345 678' });
+    expect(start.status).toBe(200);
+    expect(start.body.phone).toBe('+61412•••678');
+    expect(start.body.devCode).toMatch(/^\d{6}$/);
+    const wrong = start.body.devCode === '000000' ? '111111' : '000000';
+    expect((await call('POST', '/api/me/phone/verify', 'employee', { code: wrong })).body.error).toMatch(/not right/);
+    const ok = await call('POST', '/api/me/phone/verify', 'employee', { code: start.body.devCode });
+    expect(ok.body.phone).toBe('+61412345678');
+    expect((await call('GET', '/api/auth/me', 'employee')).body.user.phone).toBe('+61412345678');
+    // The same number can't be verified on another account.
+    const other = await call('POST', '/api/me/phone', 'supervisor', { phone: '+61412345678' });
+    expect((await call('POST', '/api/me/phone/verify', 'supervisor', { code: other.body.devCode })).body.error).toMatch(/another account/);
+  });
+
+  it('reads the days from a free-text sick message', async () => {
+    const r = await call('POST', '/api/me/sick/interpret', 'employee', { text: 'Estoy enfermo, no voy hoy ni mañana', today: '2026-10-29' });
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({ from: '2026-10-29', to: '2026-10-30', isAbsence: true });
+    expect((await call('POST', '/api/me/sick/interpret', 'viewer', { text: 'sick' })).status).toBe(401);
+  });
+
+  it('lets admins set the AI service and key from the app, without ever returning the key', async () => {
+    expect((await call('GET', '/api/ai/config', 'supervisor')).status).toBe(403);
+    expect((await app.inject({ method: 'PUT', url: '/api/ai/config', payload: { provider: 'rules' }, cookies: { sid: sid.supervisor } })).statusCode).toBe(403);
+    const save = async (body: object) => {
+      const r = await app.inject({ method: 'PUT', url: '/api/ai/config', payload: body, cookies: { sid: sid.admin } });
+      return { status: r.statusCode, body: r.json() };
+    };
+    expect((await call('GET', '/api/ai/config', 'admin')).body).toMatchObject({ source: 'environment', provider: 'rules' });
+    expect((await save({ provider: 'openai', model: '', baseUrl: 'https://api.deepseek.com' })).body.error).toMatch(/model/);
+    expect((await save({ provider: 'openai', model: 'deepseek-chat', baseUrl: 'http://evil.example.com' })).body.error).toMatch(/https/);
+
+    process.env.APP_SECRET = 'test-secret';
+    const saved = await save({ provider: 'openai', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', apiKey: 'sk-test-1234567890abcd' });
+    expect(saved.body).toMatchObject({ source: 'settings', provider: 'openai', model: 'deepseek-chat', hasKey: true, keyHint: 'abcd', encrypted: true, updatedBy: 'Admin' });
+    expect(JSON.stringify(saved.body)).not.toContain('sk-test');
+    const raw = (await db.query("SELECT value::text AS v FROM server_keys WHERE name = 'ai_config'")).rows[0].v as string;
+    expect(raw).not.toContain('sk-test');
+    expect((await call('GET', '/api/ai/status', 'employee')).body).toEqual({ provider: 'openai', model: 'deepseek-chat', host: 'api.deepseek.com' });
+
+    // The test button and the employees' interpreter use the saved key.
+    const seen: { url: string; auth?: string }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      seen.push({ url, auth: (init.headers as Record<string, string>).authorization });
+      const content = JSON.stringify({ is_absence: true, first_day: '2026-10-29', last_day: '2026-10-30', reason: 'gripe', clear: true, question: '' });
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+    });
+    try {
+      const t = await call('POST', '/api/ai/test', 'admin', {});
+      expect(t.body.result).toMatchObject({ source: 'ai', note: 'gripe' });
+      expect(seen[0]).toEqual({ url: 'https://api.deepseek.com/chat/completions', auth: 'Bearer sk-test-1234567890abcd' });
+      const r = await call('POST', '/api/me/sick/interpret', 'employee', { text: 'con gripe hoy y mañana', today: '2026-10-29' });
+      expect(r.body).toMatchObject({ source: 'ai', from: '2026-10-29', to: '2026-10-30' });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    // Keeping the key on re-save; dropping it when the service changes; removing it explicitly.
+    expect((await save({ provider: 'openai', model: 'deepseek-reasoner', baseUrl: 'https://api.deepseek.com' })).body.hasKey).toBe(true);
+    expect((await save({ provider: 'openai', model: 'x/y', baseUrl: 'https://openrouter.ai/api/v1' })).body.hasKey).toBe(false);
+    expect((await save({ provider: 'anthropic', apiKey: 'sk-ant-zzzz9999' })).body).toMatchObject({ provider: 'anthropic', keyHint: '9999' });
+    expect((await save({ provider: 'anthropic', apiKey: '' })).body.hasKey).toBe(false);
+    expect((await save({ reset: true })).body).toMatchObject({ source: 'environment', provider: 'rules' });
+    delete process.env.APP_SECRET;
+  });
+
+  it('serves the push key and validates subscriptions', async () => {
+    const cfg = await call('GET', '/api/push/config', 'employee');
+    expect(cfg.body.publicKey).toMatch(/^[A-Za-z0-9_-]{80,}$/);
+    expect((await call('POST', '/api/push/subscribe', 'employee', { subscription: { endpoint: 'http://evil', keys: {} } })).status).toBe(400);
+    const ok = await call('POST', '/api/push/subscribe', 'employee', { subscription: { endpoint: 'https://push.example.test/abc', keys: { p256dh: 'x', auth: 'y' } } });
+    expect(ok.status).toBe(200);
   });
 
   it('serialises concurrent commands', async () => {

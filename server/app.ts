@@ -7,6 +7,11 @@ import { uid } from '../src/domain/uid';
 import { ROLES, USER_COLUMNS, createSession, hashPassword, userForToken, verifyPassword, type Role, type User } from './auth';
 import { tx, type Db } from './db';
 import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch } from './repo';
+import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
+import { interpretAbsence, providerInfo, tryInterpret } from './interpret';
+import { notificationsFor } from './notify';
+import { PhoneError, confirmVerification, maskPhone, normalizePhone, startVerification } from './phone';
+import { saveSubscription, sendPush, vapidKeys } from './push';
 import { visibleTo } from './visibility';
 
 export interface AppOptions {
@@ -95,7 +100,7 @@ export async function buildApp(opts: AppOptions) {
       // Lock so two simultaneous setups can't both create an admin.
       await c.query('SELECT pg_advisory_xact_lock(1)');
       if (Number((await c.query<{ n: string }>('SELECT count(*) AS n FROM users')).rows[0].n) > 0) return null;
-      const u: User = { id: uid('usr'), email: email.trim().toLowerCase(), name: name.trim(), role: 'admin', active: true, employeeId: null };
+      const u: User = { id: uid('usr'), email: email.trim().toLowerCase(), name: name.trim(), role: 'admin', active: true, employeeId: null, phone: null };
       await c.query('INSERT INTO users (id, email, name, password_hash, role) VALUES ($1, $2, $3, $4, $5)', [u.id, u.email, u.name, await hashPassword(password), u.role]);
       return u;
     });
@@ -215,12 +220,15 @@ export async function buildApp(opts: AppOptions) {
       const patch = diffState(before, after);
       // The browser gets the change to what it can see, so employees never receive other people's records.
       const visible = seesEverything(user.role) ? patch : diffState(viewFor(user, before), viewFor(user, after));
-      if (isEmptyPatch(patch)) return { revision: null as number | null, patch: visible, result };
+      if (isEmptyPatch(patch)) return { revision: null as number | null, patch: visible, result, notifications: [] };
       await savePatch(c, patch);
-      return { revision: await bumpRevision(c), patch: visible, result };
+      return { revision: await bumpRevision(c), patch: visible, result, notifications: notificationsFor(command, before, after, result, user) };
     });
     if (out.revision != null) hub.broadcast({ revision: out.revision, by: user.id, command: command.type });
-    return out;
+    // Push notifications go out after the change is saved, without holding up the response.
+    for (const n of out.notifications) void sendPush(db, n.to, n.message);
+    const { notifications: _, ...response } = out;
+    return response;
   }
 
   app.post<{ Body: { command: Command } }>('/api/commands', { preHandler: requireUser }, async (req, reply) => {
@@ -306,6 +314,89 @@ export async function buildApp(opts: AppOptions) {
       .header('x-content-type-options', 'nosniff')
       .header('cache-control', 'private, no-store')
       .send(row.content);
+  });
+
+  // ---------- Push notifications ----------
+  app.get('/api/push/config', { preHandler: requireUser }, async () => ({ publicKey: (await vapidKeys(db)).publicKey }));
+
+  app.post<{ Body: { subscription: { endpoint: string; keys: { p256dh: string; auth: string } } } }>('/api/push/subscribe', { preHandler: requireUser }, async (req, reply) => {
+    const sub = req.body?.subscription;
+    if (!sub?.endpoint?.startsWith('https://') || !sub.keys?.p256dh || !sub.keys?.auth) return reply.code(400).send({ error: 'Invalid subscription' });
+    await saveSubscription(db, req.user!.id, sub, req.headers['user-agent']);
+    return { ok: true };
+  });
+
+  app.post<{ Body: { endpoint: string } }>('/api/push/unsubscribe', { preHandler: requireUser }, async (req) => {
+    await db.query('DELETE FROM push_subscriptions WHERE endpoint = $1 AND user_id = $2', [req.body?.endpoint ?? '', req.user!.id]);
+    return { ok: true };
+  });
+
+  app.post('/api/push/test', { preHandler: requireUser }, async (req) => {
+    const sent = await sendPush(db, { userIds: [req.user!.id] }, { title: 'Notifications are on', body: "You'll be notified here about your roster.", url: '/', tag: 'test' });
+    return { sent };
+  });
+
+  // ---------- My mobile number ----------
+  app.post<{ Body: { phone: string } }>('/api/me/phone', { preHandler: requireUser }, async (req, reply) => {
+    const phone = normalizePhone(req.body?.phone);
+    if (!phone) return reply.code(400).send({ error: 'Enter a mobile number, e.g. 0412 345 678' });
+    try {
+      const r = await startVerification(db, req.user!.id, phone);
+      return { phone: maskPhone(phone), ...r };
+    } catch (e) {
+      if (e instanceof PhoneError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+
+  app.post<{ Body: { code: string } }>('/api/me/phone/verify', { preHandler: requireUser }, async (req, reply) => {
+    try {
+      return { phone: await confirmVerification(db, req.user!.id, req.body?.code) };
+    } catch (e) {
+      if (e instanceof PhoneError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+
+  app.delete('/api/me/phone', { preHandler: requireUser }, async (req) => {
+    await db.query('UPDATE users SET phone = NULL, phone_verified_at = NULL WHERE id = $1', [req.user!.id]);
+    return { ok: true };
+  });
+
+  // ---------- Free-text sick reports ----------
+  /** Reads the days of an absence from a message; the person confirms before it's recorded with `reportSick`. */
+  app.post<{ Body: { text: string; today?: string } }>('/api/me/sick/interpret', { preHandler: requireUser }, async (req, reply) => {
+    if (!canRun(req.user!.role, 'reportSick')) return reply.code(403).send({ error: `Your role (${req.user!.role}) can't report sick leave` });
+    const text = String(req.body?.text ?? '').trim();
+    if (!text) return reply.code(400).send({ error: 'Write a short message, e.g. "Sick today and tomorrow"' });
+    // The browser's date, so "today" means the person's today; the server's date otherwise.
+    const today = /^\d{4}-\d{2}-\d{2}$/.test(req.body?.today ?? '') ? req.body!.today! : new Date().toISOString().slice(0, 10);
+    return interpretAbsence(text, today, await activeAiConfig(db));
+  });
+
+  /** Which service reads free-text sick messages (never includes keys). */
+  app.get('/api/ai/status', { preHandler: requireUser }, async () => providerInfo(await activeAiConfig(db)));
+
+  // ---------- AI service settings (admin) ----------
+  app.get('/api/ai/config', { preHandler: requireAdmin }, async () => aiConfigView(db));
+
+  app.put<{ Body: { provider?: string; model?: string; baseUrl?: string; apiKey?: string; reset?: boolean } }>('/api/ai/config', { preHandler: requireAdmin }, async (req, reply) => {
+    try {
+      await saveAiConfig(db, req.body ?? {}, req.user!.name);
+    } catch (e) {
+      if (e instanceof AiConfigError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+    return aiConfigView(db);
+  });
+
+  /** Tries the saved service with a sample message, saying what went wrong if it fails. */
+  app.post<{ Body: { text?: string } }>('/api/ai/test', { preHandler: requireAdmin }, async (req) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const text = String(req.body?.text ?? '').trim() || 'Estoy enfermo, no puedo ir hoy ni mañana';
+    const started = Date.now();
+    const out = await tryInterpret(text, today, await activeAiConfig(db));
+    return { ...out, text, ms: Date.now() - started };
   });
 
   app.get('/api/events', { preHandler: requireUser }, async (req, reply) => {

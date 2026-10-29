@@ -213,3 +213,53 @@ describe('sick reports', () => {
     expect(out.data.leaves.find((l) => l.id === other.id)!.attachments).toEqual([doc]);
   });
 });
+
+describe('shift offers', () => {
+  const vacantShift = () => {
+    const x = st().shifts.find((y) => y.employeeId && y.date === '2026-10-28' && !y.training)!;
+    run({ type: 'assign', shiftId: x.id, employeeId: null });
+    return st().shifts.find((y) => y.id === x.id)!;
+  };
+
+  it('offers a vacant shift and gives it to the first person who accepts', () => {
+    const x = vacantShift();
+    const free = st().employees.filter((e) => e.skills.includes(x.positionId) && !st().shifts.some((y) => y.employeeId === e.id && y.date === x.date));
+    expect(free.length).toBeGreaterThan(0);
+    run({ type: 'offerShift', shiftId: x.id, employeeIds: free.map((e) => e.id) });
+    expect(st().shifts.find((y) => y.id === x.id)!.offer).toMatchObject({ to: free.map((e) => e.id), by: 'Randy' });
+
+    const [first] = free;
+    const out = applyCommand(state, { type: 'acceptOffer', shiftId: x.id }, { user: first.name, employeeId: first.id });
+    const taken = out.data.shifts.find((y) => y.id === x.id)!;
+    expect(taken).toMatchObject({ employeeId: first.id, source: 'replacement', locked: true });
+    expect(taken.offer).toBeUndefined();
+    expect(out.data.incidents.at(-1)!.summary).toMatch(/accepted the offered shift/);
+    if (free[1]) expect(() => applyCommand(out.data, { type: 'acceptOffer', shiftId: x.id }, { employeeId: free[1].id })).toThrow(/no longer offered|already took/);
+  });
+
+  it('only lets the people it was offered to accept, and checks the rules again', () => {
+    const x = vacantShift();
+    const busy = st().shifts.find((y) => y.employeeId && y.date === x.date && y.id !== x.id && y.start === x.start)!.employeeId!;
+    const outsider = st().employees.find((e) => e.id !== busy)!;
+    run({ type: 'offerShift', shiftId: x.id, employeeIds: [busy] });
+    expect(() => applyCommand(state, { type: 'acceptOffer', shiftId: x.id }, { employeeId: outsider.id })).toThrow(/no longer offered/);
+    expect(() => applyCommand(state, { type: 'acceptOffer', shiftId: x.id }, { employeeId: busy })).toThrow(/can't take this shift/);
+  });
+
+  it('ends the offer when someone covers it another way, and refuses covered shifts', () => {
+    const x = vacantShift();
+    const someone = st().employees[0].id;
+    run({ type: 'offerShift', shiftId: x.id, employeeIds: [someone] });
+    run({ type: 'setTemp', shiftId: x.id, name: 'Agency' });
+    expect(st().shifts.find((y) => y.id === x.id)!.offer).toBeUndefined();
+    expect(() => run({ type: 'offerShift', shiftId: x.id, employeeIds: [someone] })).toThrow(/already covered/);
+  });
+
+  it('records declines', () => {
+    const x = vacantShift();
+    const [a, b] = st().employees;
+    run({ type: 'offerShift', shiftId: x.id, employeeIds: [a.id, b.id] });
+    state = applyCommand(state, { type: 'declineOffer', shiftId: x.id }, { employeeId: a.id }).data;
+    expect(st().shifts.find((y) => y.id === x.id)!.offer!.declined).toEqual([a.id]);
+  });
+});

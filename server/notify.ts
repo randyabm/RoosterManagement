@@ -1,0 +1,87 @@
+import type { Command } from '../src/domain/commands';
+import { addDays, fmtDay, fmtShort } from '../src/domain/dates';
+import { LEAVE_INFO } from '../src/domain/rules';
+import type { AppData, Shift } from '../src/domain/types';
+import type { User } from './auth';
+import type { Audience, PushMessage } from './push';
+
+const STAFF: Audience['roles'] = ['admin', 'manager', 'supervisor'];
+
+/**
+ * The push notifications a command should trigger: absences go to the people who cover them,
+ * offers go to the employees offered the shift, and employees hear about their own roster changes.
+ */
+export function notificationsFor(command: Command, before: AppData, after: AppData, result: unknown, user: User): { to: Audience; message: PushMessage }[] {
+  const name = (id?: string | null) => after.employees.find((e) => e.id === id)?.name ?? 'Someone';
+  const position = (x: Shift) => after.positions.find((p) => p.id === x.positionId)?.name ?? 'Shift';
+  const where = (x: Shift) => `${position(x)} · ${fmtDay(x.date)} ${x.start}–${x.end}`;
+  const shiftBefore = (id: string) => before.shifts.find((x) => x.id === id);
+  const staff = (message: PushMessage) => ({ to: { roles: STAFF, except: user.id }, message });
+
+  switch (command.type) {
+    case 'reportSick': {
+      const r = result as { leaveId: string; vacated: string[] };
+      const leave = after.leaves.find((l) => l.id === r.leaveId);
+      if (!leave) return [];
+      const range = leave.start === leave.end ? fmtDay(leave.start) : `${fmtDay(leave.start)} → ${fmtDay(leave.end)}`;
+      return [
+        staff({
+          title: `${name(leave.employeeId)} is sick — ${range}`,
+          body: r.vacated.length ? `${r.vacated.length} shift${r.vacated.length === 1 ? '' : 's'} to cover` : 'No shifts affected',
+          url: '/',
+          tag: `absence-${leave.id}`,
+        }),
+      ];
+    }
+    case 'reportAbsence': {
+      const x = shiftBefore(command.shiftId);
+      const vacated = result as string[];
+      if (!x?.employeeId) return [];
+      return [
+        staff({
+          title: `${name(x.employeeId)} — ${LEAVE_INFO[command.leaveType].label}`,
+          body: `${vacated.length} shift${vacated.length === 1 ? '' : 's'} to cover, from ${where(x)}`,
+          url: '/',
+          tag: `absence-${x.id}`,
+        }),
+      ];
+    }
+    case 'reportNoShow': {
+      const x = shiftBefore(command.shiftId);
+      if (!x?.employeeId) return [];
+      return [staff({ title: `No-show: ${name(x.employeeId)}`, body: `${where(x)} needs cover`, url: '/', tag: `noshow-${x.id}` })];
+    }
+    case 'offerShift': {
+      const x = after.shifts.find((s) => s.id === command.shiftId);
+      if (!x?.offer) return [];
+      return [{ to: { employeeIds: x.offer.to }, message: { title: 'Shift available', body: `${where(x)} — tap to accept or decline`, url: '/', tag: `offer-${x.id}` } }];
+    }
+    case 'acceptOffer': {
+      const x = after.shifts.find((s) => s.id === command.shiftId);
+      if (!x) return [];
+      return [staff({ title: `${name(x.employeeId)} took the offered shift`, body: where(x), url: '/', tag: `offer-${x.id}` })];
+    }
+    case 'assign':
+    case 'applyMove': {
+      // Tell the person who now has the shift.
+      const id = command.type === 'assign' ? command.shiftId : command.vacantShiftId;
+      const x = after.shifts.find((s) => s.id === id);
+      const prev = shiftBefore(id);
+      if (!x?.employeeId || prev?.employeeId === x.employeeId) return [];
+      return [{ to: { employeeIds: [x.employeeId], except: user.id }, message: { title: 'New shift for you', body: where(x), url: '/', tag: `shift-${x.id}` } }];
+    }
+    case 'publish': {
+      const end = addDays(command.periodStart, after.settings.periodDays - 1);
+      const people = [...new Set(after.shifts.filter((s) => s.date >= command.periodStart && s.date <= end && s.employeeId).map((s) => s.employeeId!))];
+      if (!people.length) return [];
+      return [
+        {
+          to: { employeeIds: people },
+          message: { title: 'Your roster is out', body: `Shifts for ${fmtShort(command.periodStart)} – ${fmtShort(end)} are published`, url: '/', tag: `roster-${command.periodStart}` },
+        },
+      ];
+    }
+    default:
+      return [];
+  }
+}
