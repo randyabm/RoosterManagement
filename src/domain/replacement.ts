@@ -1,4 +1,5 @@
 import { absoluteSpan, fmtDay, fmtHours, mondayOf, todayISO } from './dates';
+import { shiftName } from './shiftName';
 import { RosterIndex, maxOvertimeWeek, shiftHours, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, Employee, Shift } from './types';
 import { trainedFor } from './skills';
@@ -222,16 +223,17 @@ export function suggestReplacements(data: AppData, shiftId: string): Suggestions
     const [os, oe] = absoluteSpan(o.date, o.start, o.end);
     const onSite = os < te && ts < oe;
     let score = 40 + prioGain * 15 + (onSite ? 5 : 0);
-    let text = `Move ${mover.name} from ${fromPos?.name ?? '?'} (${timeLabel(o)}) to ${targetPos?.name ?? '?'} (${timeLabel(target)})`;
+    const fromName = shiftName(posById, o);
+    let text = `Move ${mover.name} from ${fromName} (${timeLabel(o)}) to ${shiftName(posById, target)} (${timeLabel(target)})`;
     if (backfill) {
       score += backfill.score / 4;
-      text += ` and call ${backfill.employee.name} to cover ${fromPos?.name ?? ''}`;
+      text += ` and call ${backfill.employee.name} to cover ${fromName}`;
     } else if (fromPos?.priority === 3) {
       score += 5;
-      text += ` and leave ${fromPos.name} uncovered (low priority)`;
+      text += ` and leave ${fromName} uncovered (low priority)`;
     } else {
       score -= 30;
-      text += ` — ${fromPos?.name ?? 'their position'} would be left uncovered`;
+      text += ` — ${fromName} would be left uncovered`;
     }
     moves.push({ mover, fromShift: o, backfill, score, text });
   }

@@ -1,5 +1,5 @@
 import { CalendarDays, ChevronLeft, ChevronRight, Eraser, GitCompare, LayoutGrid, Send, Sheet, Sparkles, TriangleAlert, Users } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { STUDENT_LIMIT } from '../domain/student';
 import { addDays, fmtDay, fmtHours, fmtShort, inRange, periodStartFor, rangeDays, todayISO } from '../domain/dates';
 import type { GenerationReport } from '../domain/generator';
@@ -19,6 +19,7 @@ import { DayTimeline } from './roster/DayTimeline';
 import { EmployeesGrid } from './roster/EmployeesGrid';
 import { PositionsGrid } from './roster/PositionsGrid';
 import { SheetGrid } from './roster/SheetGrid';
+import { shiftName } from '../domain/shiftName';
 
 type Range = 'week1' | 'week2' | 'all';
 
@@ -40,6 +41,13 @@ export function RosterView() {
   const [range, setRange] = useState<Range>(() => (mode === 'sheet' ? 'all' : inRange(today, addDays(periodStart, 7), periodEnd) ? 'week2' : 'week1'));
   const [day, setDay] = useState<ISODate>(() => (inRange(today, periodStart, periodEnd) ? today : periodStart));
   const [openShift, setOpenShift] = useState<string | null>(null);
+  // Opened from a notification: show that shift's panel to find cover.
+  const focusShift = useUi((u) => u.focusShift);
+  useEffect(() => {
+    if (!focusShift) return;
+    setOpenShift(focusShift);
+    useUi.setState({ focusShift: null });
+  }, [focusShift]);
   const [report, setReport] = useState<GenerationReport | null>(null);
   const [confirmGen, setConfirmGen] = useState(false);
   const [quick, setQuick] = useState<{ employeeId: string; date: ISODate } | null>(null);
@@ -500,7 +508,7 @@ function QuickAssign({ employeeId, date, onClose }: { employeeId: string; date: 
               <span className="h-3 w-3 rounded-full" style={{ background: pos.get(s.positionId)?.color }} />
               <div className="flex-1 text-sm">
                 <div className="font-medium">
-                  {pos.get(s.positionId)?.name} · {timeLabel(s)}
+                  {shiftName(pos, s)} · {timeLabel(s)}
                 </div>
                 {[...ev.hard, ...ev.soft].map((r) => (
                   <div key={r} className="text-xs text-red-600">

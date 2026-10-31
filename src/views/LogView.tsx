@@ -9,6 +9,7 @@ import { Badge, Button, Empty, Field, Modal, PageHeader } from '../components/ui
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { useCan } from '../store/auth';
+import { shiftName } from '../domain/shiftName';
 
 const TYPE_COLOR: Partial<Record<IncidentType, string>> = {
   absence: 'red',
@@ -241,7 +242,7 @@ export function PickShiftModal({ onClose, onPick }: { onClose: () => void; onPic
         {shifts.map((s) => (
           <button key={s.id} onClick={() => onPick(s.id)} className="flex w-full items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-left text-sm hover:bg-slate-50">
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: pos.get(s.positionId)?.color }} />
-            <span className="w-28 text-slate-600">{pos.get(s.positionId)?.name}</span>
+            <span className="w-36 text-slate-600">{shiftName(pos, s)}</span>
             <span className="w-24 text-xs text-slate-500">{timeLabel(s)}</span>
             <span className={`flex-1 font-medium ${s.employeeId || s.tempWorker ? 'text-slate-900' : 'text-red-600'}`}>
               {s.employeeId ? emp.get(s.employeeId)?.name : s.tempWorker ? `Temp: ${s.tempWorker}` : 'Vacant'}

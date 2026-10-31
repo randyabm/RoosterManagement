@@ -6,6 +6,7 @@ import { LEAVE_INFO, timeLabel } from '../domain/rules';
 import { ShiftPanel } from '../components/ShiftPanel';
 import { Badge, Empty, PageHeader } from '../components/ui';
 import { useData } from '../store/hooks';
+import { shiftName } from '../domain/shiftName';
 
 const STATUS: Record<Status, { label: string; hint: string; icon: typeof Send; color: string }> = {
   pending: { label: 'Needs cover', hint: 'Nobody has acted on these yet', icon: CircleDashed, color: 'text-red-600' },
@@ -72,7 +73,7 @@ export function CoverageView() {
                           </span>
                         </div>
                         <div className="ml-3 text-xs text-slate-500">
-                          {p?.name}
+                          {shiftName(pos, s)}
                           {s.vacatedBy && ` · ${name(s.vacatedBy.employeeId)} (${LEAVE_INFO[s.vacatedBy.reason]?.short ?? s.vacatedBy.reason})`}
                         </div>
                         {k === 'offered' && s.offer && (

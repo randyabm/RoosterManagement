@@ -37,6 +37,8 @@ async function open(n: StaffNotification) {
   if (link.view === 'roster' && link.date) {
     const { periodAnchor, periodDays } = useStore.getState().settings;
     ui.openPeriod(periodStartFor(link.date, periodAnchor, periodDays), ui.rosterMode);
+    // Straight to finding cover for the shift.
+    if (link.shiftId) useUi.setState({ focusShift: link.shiftId });
   } else if (link.view === 'employees') useUi.setState({ view: 'employees', focusEmployee: link.employeeId ?? null });
   else ui.setView(link.view);
 }

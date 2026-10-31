@@ -1,4 +1,5 @@
 import { addDays } from './dates';
+import { shiftName } from './shiftName';
 import { businessTimeZone, zonedToUtc } from './timezone';
 import type { AppData, Shift } from './types';
 
@@ -29,11 +30,10 @@ const endDate = (s: Shift) => (s.end <= s.start ? addDays(s.date, 1) : s.date);
 
 /** What a shift is called in a calendar: the position, and "(training)" for trainees. */
 export function shiftTitle(data: AppData, s: Shift): { title: string; details: string } {
-  const p = data.positions.find((x) => x.id === s.positionId);
-  const slot = p?.shifts.find((t) => t.id === s.templateId)?.name;
+  // The slot goes in the title: "Early (E) · E1", not just "Early (E)".
   return {
-    title: `${p?.name ?? 'Shift'}${s.training ? ' (training)' : ''}`,
-    details: [slot, s.breakMinutes ? `${s.breakMinutes} min break` : '', s.note].filter(Boolean).join(' · '),
+    title: `${shiftName(data.positions, s)}${s.training ? ' (training)' : ''}`,
+    details: [s.breakMinutes ? `${s.breakMinutes} min break` : '', s.note].filter(Boolean).join(' · '),
   };
 }
 

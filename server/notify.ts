@@ -1,4 +1,5 @@
 import { describeAvailability } from '../src/domain/availability';
+import { shiftName } from '../src/domain/shiftName';
 import type { Command } from '../src/domain/commands';
 import { addDays, fmtDay, fmtShort, todayISO } from '../src/domain/dates';
 import { LEAVE_INFO } from '../src/domain/rules';
@@ -31,7 +32,7 @@ export interface Notification {
  */
 export function notificationsFor(command: Command, before: AppData, after: AppData, result: unknown, user: User, now = new Date()): Notification[] {
   const name = (id?: string | null) => after.employees.find((e) => e.id === id)?.name ?? 'Someone';
-  const position = (x: Shift) => after.positions.find((p) => p.id === x.positionId)?.name ?? 'Shift';
+  const position = (x: Shift) => shiftName(after.positions, x);
   const where = (x: Shift) => `${position(x)} · ${fmtDay(x.date)} ${x.start}–${x.end}`;
   const shiftBefore = (id: string) => before.shifts.find((x) => x.id === id);
   // People aren't told about what they did themselves, except as an employee: then their staff profiles hear about it too.
@@ -67,7 +68,8 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
       const days = [...new Set(vacated.map((x) => x.date))].sort();
       if (!days.length) return [staff(message, 'sick', { view: 'roster', date: leave.start })];
       return days.flatMap((d, i) => {
-        const list = aboutShifts(vacated.filter((x) => x.date === d), message, 'sick', { view: 'roster', date: d });
+        const today = vacated.filter((x) => x.date === d);
+        const list = aboutShifts(today, message, 'sick', { view: 'roster', date: d, shiftId: today[0].id });
         // Admins and managers get the news once.
         return i === 0 ? list : list.filter((n) => !n.to.roles?.includes('admin'));
       });
@@ -114,13 +116,13 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
           tag: `absence-${x.id}`,
         },
         'absence',
-        { view: 'roster', date: x.date },
+        { view: 'roster', date: x.date, shiftId: x.id },
       );
     }
     case 'reportNoShow': {
       const x = shiftBefore(command.shiftId);
       if (!x?.employeeId) return [];
-      return aboutShifts([x], { title: `No-show: ${name(x.employeeId)}`, body: `${where(x)} needs cover`, url: '/', tag: `noshow-${x.id}` }, 'no_show', { view: 'roster', date: x.date });
+      return aboutShifts([x], { title: `No-show: ${name(x.employeeId)}`, body: `${where(x)} needs cover`, url: '/', tag: `noshow-${x.id}` }, 'no_show', { view: 'roster', date: x.date, shiftId: x.id });
     }
     case 'offerShift': {
       const x = after.shifts.find((s) => s.id === command.shiftId);
@@ -136,7 +138,7 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
     case 'acceptOffer': {
       const x = after.shifts.find((s) => s.id === command.shiftId);
       if (!x) return [];
-      return aboutShifts([x], { title: `${name(x.employeeId)} took the offered shift`, body: where(x), url: '/', tag: `offer-${x.id}` }, 'offer_taken', { view: 'roster', date: x.date });
+      return aboutShifts([x], { title: `${name(x.employeeId)} took the offered shift`, body: where(x), url: '/', tag: `offer-${x.id}` }, 'offer_taken', { view: 'roster', date: x.date, shiftId: x.id });
     }
     case 'assign':
     case 'applyMove': {

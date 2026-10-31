@@ -9,7 +9,7 @@ export interface StaffNotification {
   kind: NotificationKind;
   title: string;
   body: string;
-  link: { view: 'roster' | 'employees' | 'leave' | 'messages'; employeeId?: string; date?: string } | null;
+  link: { view: 'roster' | 'employees' | 'leave' | 'messages'; employeeId?: string; date?: string; shiftId?: string } | null;
   read: boolean;
 }
 

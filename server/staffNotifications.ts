@@ -10,6 +10,8 @@ export interface NotificationLink {
   view: 'roster' | 'employees' | 'leave' | 'messages';
   employeeId?: string;
   date?: string;
+  /** Opens this shift's panel (finding cover) on the roster. */
+  shiftId?: string;
 }
 
 export interface StaffNotification {

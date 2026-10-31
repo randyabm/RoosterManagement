@@ -1,4 +1,5 @@
 import { addDays, diffDays, fmtDay, fmtHours, inRange, mondayOf, todayISO } from './dates';
+import { shiftName } from './shiftName';
 import { LEAVE_INFO, RosterIndex, maxConsecutiveDays, maxOvertimeWeek, leaveBlocksShift, sortShifts, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, Employee, ISODate } from './types';
 import { trainedFor } from './skills';
@@ -56,8 +57,7 @@ export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
   const issues: Issue[] = [];
 
   for (const s of shifts) {
-    const pname = pos.get(s.positionId)?.name ?? '?';
-    const where = `${fmtDay(s.date)} · ${pname} ${timeLabel(s)}`;
+    const where = `${fmtDay(s.date)} · ${shiftName(pos, s)} ${timeLabel(s)}`;
     if (!s.employeeId) {
       if (!s.tempWorker) {
         const prio = pos.get(s.positionId)?.priority ?? 2;

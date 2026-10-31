@@ -1,4 +1,5 @@
 import { WEEKDAY_LONG, diffDays, fmtDay } from './dates';
+import { shiftName } from './shiftName';
 import { availabilityStart, describeAvailability, settleAvailability } from './availability';
 import { generateRoster, type GenerationReport } from './generator';
 import { isPublished, periodEnd, versionsOf } from './history';
@@ -174,7 +175,7 @@ const upsert = <T extends { id: string }>(list: T[], item: T) =>
   list.some((x) => x.id === item.id) ? list.map((x) => (x.id === item.id ? item : x)) : [...list, item];
 
 const name = (s: AppData, id?: string | null) => s.employees.find((e) => e.id === id)?.name ?? '?';
-const where = (s: AppData, x: Shift) => `${s.positions.find((p) => p.id === x.positionId)?.name ?? '?'} ${fmtDay(x.date)} ${timeLabel(x)}`;
+const where = (s: AppData, x: Shift) => `${shiftName(s.positions, x)} ${fmtDay(x.date)} ${timeLabel(x)}`;
 
 export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {}): CommandResult {
   const now = ctx.now ?? new Date().toISOString();

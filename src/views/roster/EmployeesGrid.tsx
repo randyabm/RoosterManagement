@@ -6,6 +6,7 @@ import type { AppData, ContractType, ISODate } from '../../domain/types';
 import { LoadBar } from '../../components/LoadBar';
 import { weekLoad } from '../../store/hooks';
 import { HOLIDAY_CELL, HOLIDAY_HEAD, holidayOn, holidayTitle, ShiftChip } from './shared';
+import { shiftName } from '../../domain/shiftName';
 
 interface Props {
   data: AppData;
@@ -100,7 +101,7 @@ export function EmployeesGrid({ data, idx, days, today, conflicts, onOpenShift, 
                             position={pos.get(s.positionId)}
                             conflict={conflicts.has(s.id)}
                             onClick={() => onOpenShift(s.id)}
-                            label={`${pos.get(s.positionId)?.name ?? '?'}${s.training ? ' (training)' : ''}`}
+                            label={`${shiftName(pos, s)}${s.training ? ' (training)' : ''}`}
                             sub={`${s.start}–${s.end}`}
                           />
                         ))}

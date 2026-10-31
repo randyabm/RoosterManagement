@@ -10,6 +10,7 @@ import type { AppData, Employee, ISODate, Position, Shift } from '../../domain/t
 import { Badge, Button, Empty } from '../../components/ui';
 import { shiftCode } from '../roster/SheetGrid';
 import { holidayOn } from '../roster/shared';
+import { shiftName } from '../../domain/shiftName';
 
 const nowHM = () => new Date().toTimeString().slice(0, 5);
 const daysFrom = (from: ISODate, n: number) => Array.from({ length: n }, (_, i) => addDays(from, i));
@@ -135,7 +136,7 @@ function NextShift({ shifts, today, pos, onCalendar }: { shifts: Shift[]; today:
           {when} · {next.start}–{next.end}
         </div>
         <div className="truncate text-xs text-slate-600">
-          {p?.name} · {fmtHours(shiftHours(next))}
+          {shiftName(pos, next)} · {fmtHours(shiftHours(next))}
         </div>
       </div>
       {onCalendar && (

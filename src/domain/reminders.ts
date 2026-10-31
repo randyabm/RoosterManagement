@@ -1,4 +1,5 @@
 import { addDays } from './dates';
+import { shiftName } from './shiftName';
 import { isPublished } from './history';
 import { portalSettings } from './portal';
 import { sortShifts } from './rules';
@@ -25,11 +26,10 @@ export function remindersDue(data: AppData, now: Date): Reminder[] {
   if (local.time < cfg.reminderTime) return [];
   const tomorrow = addDays(local.date, 1);
   if (!isPublished(data, tomorrow)) return [];
-  const pos = new Map(data.positions.map((p) => [p.id, p.name]));
   const byEmp = new Map<string, string[]>();
   for (const s of sortShifts(data.shifts.filter((x) => x.date === tomorrow && x.employeeId))) {
     const list = byEmp.get(s.employeeId!) ?? [];
-    list.push(`${s.start}–${s.end} ${pos.get(s.positionId) ?? 'Shift'}${s.training ? ' (training)' : ''}`);
+    list.push(`${s.start}–${s.end} ${shiftName(data.positions, s)}${s.training ? ' (training)' : ''}`);
     byEmp.set(s.employeeId!, list);
   }
   return [...byEmp].map(([employeeId, list]) => ({

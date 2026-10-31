@@ -13,6 +13,7 @@ import { STUDENT_LIMIT } from '../domain/student';
 import { useCan } from '../store/auth';
 import { LoadBar } from './LoadBar';
 import { Badge, Button, ContractBadge, Drawer, Field, LazyInput } from './ui';
+import { shiftName } from '../domain/shiftName';
 
 const SOURCE_LABEL = { recurring: 'Fixed shift', auto: 'Auto', manual: 'Manual', replacement: 'Replacement' };
 
@@ -73,7 +74,7 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
       title={
         <div className="flex items-center gap-2">
           <span className="h-3 w-3 rounded-full" style={{ background: pos?.color }} />
-          {pos?.name} · {fmtDay(shift.date)}
+          {shiftName(data.positions, shift)} · {fmtDay(shift.date)}
           {shift.training && (
             <Badge color="violet">
               <GraduationCap size={12} /> Trainee
@@ -303,13 +304,12 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-amber-800">Same absence · {siblings.length} shifts</div>
             <div className="space-y-1">
               {siblings.map((x) => {
-                const p = data.positions.find((pp) => pp.id === x.positionId);
                 const cover = x.employeeId ? idx.empById.get(x.employeeId)?.name : x.tempWorker ? `Temp: ${x.tempWorker}` : null;
                 return (
                   <div key={x.id} className={`flex items-center gap-2 rounded px-2 py-1 text-xs ${x.id === shift.id ? 'bg-white font-semibold' : ''}`}>
                     <span className="w-24 shrink-0">{fmtDay(x.date)}</span>
                     <span className="flex-1 truncate">
-                      {p?.name} {timeLabel(x)}
+                      {shiftName(data.positions, x)} {timeLabel(x)}
                     </span>
                     {cover ? <Badge color="green">{cover}</Badge> : <Badge color="red">Vacant</Badge>}
                     {x.id !== shift.id && onOpenShift && (
