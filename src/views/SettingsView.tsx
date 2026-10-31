@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { weekdayOf } from '../domain/dates';
 import { portalSettings, type PortalSettings } from '../domain/portal';
+import { businessTimeZone } from '../domain/reminders';
 import { CONTRACT_LABEL } from '../domain/rules';
 import type { AppData, ContractRule, ContractType } from '../domain/types';
 import { Button, Field, LazyInput, PageHeader } from '../components/ui';
@@ -213,6 +214,8 @@ function AiStatus() {
   );
 }
 
+const AU_TIME_ZONES = ['Australia/Sydney', 'Australia/Melbourne', 'Australia/Brisbane', 'Australia/Adelaide', 'Australia/Darwin', 'Australia/Perth', 'Australia/Hobart'];
+
 /** What employees see in their portal. */
 function PortalSection() {
   const settings = useData().settings;
@@ -243,7 +246,7 @@ function PortalSection() {
         </Field>
         {toggle('weekBreakdown', 'Hours per week', 'Week by week inside the period')}
         {toggle('nextShift', 'Next shift', 'Their next shift at the top')}
-        {toggle('calendar', 'Add to calendar', 'Download shifts as a calendar file (.ics)')}
+        {toggle('calendar', 'Add to calendar', 'Add shifts to Google or Apple Calendar, or sync them with a private link')}
         <Field label="Past periods shown" hint="Sent with their roster">
           <select value={p.pastPeriods} onChange={(e) => set({ pastPeriods: Number(e.target.value) })}>
             {[0, 1, 2, 3, 4].map((n) => (
@@ -255,6 +258,21 @@ function PortalSection() {
         </Field>
         {toggle('allowOlder', 'Let them load older periods', 'Fetched from the server when they ask')}
         {toggle('showDrafts', 'Show periods not published yet', 'They may still change')}
+        {toggle('shiftReminder', 'Shift reminder the evening before', 'A push notification with tomorrow\'s shifts (published rosters only)')}
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Reminder time">
+            <LazyInput type="time" value={p.reminderTime} onCommit={(v) => /^\d{2}:\d{2}$/.test(v) && set({ reminderTime: v })} />
+          </Field>
+          <Field label="Time zone">
+            <select value={businessTimeZone(settings)} onChange={(e) => void useStore.getState().setSettings({ timeZone: e.target.value })}>
+              {[...new Set([...AU_TIME_ZONES, businessTimeZone(settings)])].map((z) => (
+                <option key={z} value={z}>
+                  {z.replace('_', ' ')}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
       </div>
     </section>
   );

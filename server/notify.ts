@@ -1,7 +1,8 @@
+import { describeAvailability } from '../src/domain/availability';
 import type { Command } from '../src/domain/commands';
-import { addDays, fmtDay, fmtShort } from '../src/domain/dates';
+import { addDays, fmtDay, fmtShort, todayISO } from '../src/domain/dates';
 import { LEAVE_INFO } from '../src/domain/rules';
-import type { AppData, Shift } from '../src/domain/types';
+import type { AppData, CourseBreak, ISODate, Shift } from '../src/domain/types';
 import type { User } from './auth';
 import type { Audience, PushMessage } from './push';
 
@@ -38,6 +39,33 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
           body: r.vacated.length ? `${r.vacated.length} shift${r.vacated.length === 1 ? '' : 's'} to cover` : 'No shifts affected',
           url: '/',
           tag: `absence-${leave.id}`,
+        }),
+      ];
+    }
+    case 'requestAvailability': {
+      const { from } = result as { from: ISODate };
+      const emp = after.employees.find((e) => e.id === (user.role === 'employee' ? user.employeeId : command.employeeId));
+      return [
+        {
+          to: { roles: ['admin', 'manager'], except: user.id },
+          message: {
+            title: `${emp?.name ?? 'An employee'} changed their availability`,
+            body: `${from <= todayISO() ? 'From today' : `From ${fmtDay(from)}`}: ${describeAvailability(command.availability)}`,
+            url: '/',
+            tag: `availability-${emp?.id}`,
+          },
+        },
+      ];
+    }
+    case 'reportCourseBreak': {
+      const b = result as CourseBreak;
+      const emp = after.employees.find((e) => e.id === (user.role === 'employee' ? user.employeeId : command.employeeId));
+      return [
+        staff({
+          title: `${emp?.name ?? 'A student'} reported a course break`,
+          body: `${fmtDay(b.start)} → ${fmtDay(b.end)}${b.note ? ` (${b.note})` : ''}: no student visa limit on those days`,
+          url: '/',
+          tag: `break-${emp?.id}-${b.start}`,
         }),
       ];
     }

@@ -26,16 +26,5 @@ export const fortnightsAround = (date: ISODate): ISODate[] => {
   return [addDays(w, -7), w];
 };
 
-/**
- * Contracted hours a student can actually be given in a week: in a week with study days, at most half
- * the fortnightly limit (24h), whatever the contract says. The student condition comes first.
- */
-export function studentWeekCap(emp: Employee, weekStart: ISODate): number | null {
-  const limit = studyLimit(emp);
-  if (limit == null) return null;
-  for (let d = 0; d < 7; d++) if (studying(emp, addDays(weekStart, d))) return limit / 2;
-  return null;
-}
-
 /** Days until the visa expires (negative once expired), or null when no date is recorded. */
 export const visaDaysLeft = (emp: Employee, today: ISODate): number | null => (emp.student?.visaExpiry ? diffDays(emp.student.visaExpiry, today) : null);

@@ -14,6 +14,8 @@ import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { shiftCode } from './roster/SheetGrid';
 import { AccountSection } from './UsersSection';
+import { CourseBreaks } from './portal/CourseBreaks';
+import { MyAvailability } from './portal/MyAvailability';
 import { MyShifts } from './portal/MyShifts';
 
 /** What an employee account sees: their own shifts and leave, and a way to report sick. */
@@ -80,6 +82,10 @@ export function EmployeePortal({ user }: { user: User }) {
             </Button>
 
             <MyShifts data={data} me={me} />
+
+            <MyAvailability me={me} onDone={setDone} />
+
+            <CourseBreaks me={me} onDone={setDone} />
 
             <section>
               <h2 className="mb-2 text-sm font-semibold text-slate-900">My leave</h2>

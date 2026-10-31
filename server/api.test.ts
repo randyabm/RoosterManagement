@@ -8,6 +8,7 @@ import { isPublished, periodEnd, periodOf } from '../src/domain/history';
 import { portalWindowStart } from '../src/domain/portal';
 import type { AppData, Employee, Shift } from '../src/domain/types';
 import { buildApp } from './app';
+import { runReminders } from './reminders';
 import { createPool, migrate, type Db } from './db';
 
 const envFile = join(import.meta.dirname, '..', '.env');
@@ -495,6 +496,68 @@ describe.skipIf(!url)('API', () => {
     await command('admin', { type: 'setSettings', patch: { portal: { allowOlder: false } } });
     expect((await call('GET', `/api/me/shifts?period=${old}`, 'employee')).status).toBe(403);
     await command('admin', { type: 'setSettings', patch: { portal: {} } });
+  });
+
+  it('lets a student report a course break from their account', async () => {
+    const me = (await call('GET', '/api/auth/me', 'employee')).body.user.employeeId as string;
+    const start = addDays(todayISO(), 7);
+    const end = addDays(start, 14);
+    const notStudent = await command('employee', { type: 'reportCourseBreak', start, end });
+    expect(notStudent.status).toBe(400);
+    expect(notStudent.body.error).toMatch(/student visa/);
+    const emp = ((await call('GET', '/api/state', 'admin')).body.data as AppData).employees.find((e) => e.id === me)!;
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, student: { breaks: [] } } })).status).toBe(200);
+    const r = await command('employee', { type: 'reportCourseBreak', employeeId: 'someone-else', start, end, note: 'Uni break' });
+    expect(r.status).toBe(200);
+    const saved = ((await call('GET', '/api/state', 'admin')).body.data as AppData).employees.find((e) => e.id === me)!.student!.breaks;
+    expect(saved).toEqual([expect.objectContaining({ start, end, note: 'Uni break', reportedBy: 'Emp' })]);
+    // Supervisors don't report breaks for people; staff edit them in the employee form.
+    expect((await command('supervisor', { type: 'reportCourseBreak', employeeId: me, start, end })).status).toBe(403);
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, student: undefined } })).status).toBe(200);
+  });
+
+  it('serves employees their shifts as calendar files and a private feed', async () => {
+    const file = await app.inject({ method: 'GET', url: '/api/me/calendar.ics?from=2026-01-01', cookies: { sid: sid.employee } });
+    expect(file.statusCode).toBe(200);
+    expect(file.headers['content-type']).toMatch(/^text\/calendar/);
+    expect(file.headers['content-disposition']).toMatch(/^inline/);
+    expect(file.body).toContain('BEGIN:VEVENT');
+    expect((await app.inject({ method: 'GET', url: '/api/me/calendar.ics' })).statusCode).toBe(401);
+
+    const { url } = (await call('POST', '/api/me/calendar-link', 'employee', {})).body;
+    expect(url).toMatch(/\/api\/calendar\/[\w-]+\.ics$/);
+    expect((await call('POST', '/api/me/calendar-link', 'employee', {})).body.url).toBe(url);
+    const path = new URL(url).pathname;
+    const feed = await app.inject({ method: 'GET', url: path });
+    expect(feed.statusCode).toBe(200);
+    expect(feed.body).toContain('X-WR-CALNAME:My shifts');
+    // Resetting the link turns the old one off.
+    const fresh = (await call('POST', '/api/me/calendar-link', 'employee', { reset: true })).body.url;
+    expect(fresh).not.toBe(url);
+    expect((await app.inject({ method: 'GET', url: path })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/api/calendar/nope.ics' })).statusCode).toBe(404);
+  });
+
+  it('lets employees change their availability and tells admins and managers', async () => {
+    const days = [0, 1, 2, 3, 4, 5, 6].map((d) => (d < 5 ? { available: true } : { available: false }));
+    const r = await command('employee', { type: 'requestAvailability', availability: days });
+    expect(r.status).toBe(200);
+    expect(r.body.result.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect((await command('supervisor', { type: 'requestAvailability', availability: days })).status).toBe(403);
+  });
+
+  it('sends each evening shift reminder once', async () => {
+    const full = (await call('GET', '/api/state', 'admin')).body.data as AppData;
+    // The evening before a published day with shifts, at 19:30 in the business time zone.
+    const day = full.shifts.find((s) => s.employeeId && isPublished(full, s.date) && s.date > '2026-10-19')!.date;
+    const before = new Date(`${addDays(day, -1)}T19:30:00+11:00`);
+    const first = await runReminders(db, before, true);
+    expect(first).toBeGreaterThan(0);
+    expect(await runReminders(db, before, true)).toBe(0);
+    const rows = (await db.query('SELECT count(*)::int AS n FROM shift_reminders WHERE date = $1', [day])).rows[0].n;
+    expect(rows).toBe(first);
+    // Before the reminder time nothing happens.
+    expect(await runReminders(db, new Date(`${addDays(day, -1)}T10:00:00+11:00`), true)).toBe(0);
   });
 
   it('locks sign-in after repeated wrong passwords', async () => {

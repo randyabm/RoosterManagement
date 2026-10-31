@@ -1,4 +1,5 @@
 import { GraduationCap, Search, X } from 'lucide-react';
+import { availabilityOn } from '../../domain/availability';
 import { useState } from 'react';
 import { fmtHours, mondayOf, WEEKDAY_SHORT, weekdayOf, fmtShort, fromISO } from '../../domain/dates';
 import { CONTRACT_SHORT, LEAVE_INFO, leavesFor, shiftHours, type RosterIndex } from '../../domain/rules';
@@ -174,7 +175,7 @@ export function SheetGrid({ data, idx, days, today, conflicts, onOpenShift, onEm
                 {days.map((d) => {
                   const shifts = shiftsOn(e.id, d);
                   const leave = leavesFor(data, e.id, d)[0];
-                  const unavailable = !e.availability[weekdayOf(d)]?.available;
+                  const unavailable = !availabilityOn(e, d)?.available;
                   const empty = !shifts.length && !leave;
                   return (
                     <td

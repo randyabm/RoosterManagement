@@ -4,6 +4,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { CommandError, applyCommand, type Command } from '../src/domain/commands';
 import { canRun, profilesFor, readsAllDocuments, seesEverything } from '../src/domain/permissions';
 import type { AppData, AttachmentRef } from '../src/domain/types';
+import { shiftsCalendar } from '../src/domain/calendar';
+import { addDays, todayISO } from '../src/domain/dates';
 import { periodEnd, periodOf } from '../src/domain/history';
 import { portalSettings } from '../src/domain/portal';
 import { uid } from '../src/domain/uid';
@@ -13,6 +15,7 @@ import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch
 import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
 import { interpretAbsence, providerInfo, tryInterpret } from './interpret';
 import { pollSms, receiveSms, sendAndStore, type Incoming } from './inbox';
+import { runReminders } from './reminders';
 import { notificationsFor } from './notify';
 import { PhoneError, checkCode, confirmVerification, maskPhone, normalizePhone, sendCode, sendSmsTo, startVerification } from './phone';
 import { saveSubscription, sendPush, vapidKeys } from './push';
@@ -26,6 +29,8 @@ export interface AppOptions {
   logger?: boolean;
   /** Fetch incoming SMS from the gateway this often, for when it can't reach our webhook (local development). */
   smsPollSeconds?: number;
+  /** Check every minute for evening shift reminders to send (off in tests). */
+  reminders?: boolean;
 }
 
 const COOKIE = 'sid';
@@ -414,6 +419,58 @@ export async function buildApp(opts: AppOptions) {
     }
   });
 
+  /** Loads the roster and gives the employee's shifts they may see, from `from` on. */
+  const calendarShifts = async (employeeId: string, from: string, to?: string) => {
+    const c = await db.connect();
+    try {
+      const { data } = await loadState(c);
+      return { data, shifts: data.shifts.filter((s) => s.employeeId === employeeId && s.date >= from && (!to || s.date <= to) && shownToEmployee(data, s)) };
+    } finally {
+      c.release();
+    }
+  };
+  const sendCalendar = (reply: FastifyReply, ics: string, filename: string) =>
+    reply
+      .header('content-type', 'text/calendar; charset=utf-8')
+      // inline: phones offer to add the events instead of only saving a file.
+      .header('content-disposition', `inline; filename="${filename}"`)
+      .header('cache-control', 'no-store')
+      .send(ics);
+
+  /** One shift (`shift`) or a period (`from`, `to`) of the signed-in employee, to add to a calendar. */
+  app.get<{ Querystring: { shift?: string; from?: string; to?: string } }>('/api/me/calendar.ics', { preHandler: requireUser }, async (req, reply) => {
+    const user = req.user!;
+    if (!user.employeeId) return reply.code(403).send({ error: 'Your account is not linked to an employee' });
+    const { shift, from = todayISO(), to } = req.query;
+    const { data, shifts } = await calendarShifts(user.employeeId, shift ? '0000-00-00' : from, to);
+    if (!portalSettings(data.settings).calendar) return reply.code(403).send({ error: 'Calendar files are turned off' });
+    const list = shift ? shifts.filter((s) => s.id === shift) : shifts;
+    return sendCalendar(reply, shiftsCalendar(data, list), shift ? 'shift.ics' : 'shifts.ics');
+  });
+
+  /** The employee's private calendar link; `reset` replaces it so an old shared link stops working. */
+  app.post<{ Body: { reset?: boolean } }>('/api/me/calendar-link', { preHandler: requireUser }, async (req, reply) => {
+    const user = req.user!;
+    if (!user.employeeId) return reply.code(403).send({ error: 'Your account is not linked to an employee' });
+    let token = (await db.query<{ calendar_token: string | null }>('SELECT calendar_token FROM users WHERE id = $1', [user.id])).rows[0]?.calendar_token;
+    if (!token || req.body?.reset) {
+      token = newToken();
+      await db.query('UPDATE users SET calendar_token = $2 WHERE id = $1', [user.id, token]);
+    }
+    const proto = String(req.headers['x-forwarded-proto'] ?? req.protocol).split(',')[0];
+    return { url: `${proto}://${req.headers.host}/api/calendar/${token}.ics` };
+  });
+
+  /** Calendar feed for subscriptions: no sign-in, the secret link is the key. Recent and upcoming shifts. */
+  app.get<{ Params: { file: string } }>('/api/calendar/:file', async (req, reply) => {
+    const token = req.params.file.replace(/\.ics$/, '');
+    const row = (await db.query<{ employee_id: string | null }>('SELECT employee_id FROM users WHERE calendar_token = $1 AND active', [token])).rows[0];
+    if (!row?.employee_id) return reply.code(404).send({ error: 'Calendar not found' });
+    const { data, shifts } = await calendarShifts(row.employee_id, addDays(todayISO(), -60));
+    if (!portalSettings(data.settings).calendar) return reply.code(404).send({ error: 'Calendar not found' });
+    return sendCalendar(reply, shiftsCalendar(data, shifts, `My shifts · ${data.settings.businessName}`), 'shifts.ics');
+  });
+
   async function runCommand(command: Command, user: User) {
     const out = await tx(db, async (c) => {
       // One command at a time: commands read the whole roster, so they must not interleave.
@@ -651,6 +708,23 @@ export async function buildApp(opts: AppOptions) {
       }
     }, opts.smsPollSeconds * 1000);
     app.addHook('onClose', async () => clearInterval(poll));
+  }
+
+  if (opts.reminders) {
+    let busy = false;
+    const tick = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const n = await runReminders(db);
+        if (n) app.log.info(`Shift reminders sent to ${n} employee${n === 1 ? '' : 's'}`);
+      } catch (e) {
+        app.log.warn(`Shift reminders failed: ${(e as Error).message}`);
+      } finally {
+        busy = false;
+      }
+    }, 60_000);
+    app.addHook('onClose', async () => clearInterval(tick));
   }
 
   /** Conversations from the last 30 days, oldest message first. */

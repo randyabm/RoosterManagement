@@ -1,7 +1,8 @@
 import { GraduationCap, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { WEEKDAY_LONG, addDays, fmtHours, mondayOf, todayISO } from '../domain/dates';
+import { addDays, fmtDay, fmtHours, mondayOf, todayISO } from '../domain/dates';
 import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, shiftHours, weeklyMax, weeklyTarget } from '../domain/rules';
+import { describeAvailability } from '../domain/availability';
 import { PHONE_HELP, formatPhone, normalizePhone } from '../domain/phone';
 import { PALETTE } from '../domain/seed';
 import { limitedSlots, setWholePosition, skillLabel, toggleSlot, trainedSlots } from '../domain/skills';
@@ -9,6 +10,7 @@ import { STUDENT_DEFAULT_LIMIT, VISA_WARNING_DAYS, onCourseBreak, visaDaysLeft }
 import type { ContractType, CourseBreak, Employee, Position, StudentVisa } from '../domain/types';
 import { uid } from '../domain/uid';
 import { ImportExportButtons } from '../components/ImportWizard';
+import { AvailabilityEditor } from '../components/AvailabilityEditor';
 import { LoadBar } from '../components/LoadBar';
 import { Badge, Button, ContractBadge, Empty, Field, Modal, PageHeader } from '../components/ui';
 import { useData, useIndex, weekLoad } from '../store/hooks';
@@ -132,6 +134,11 @@ export function EmployeesView() {
                     <td className="px-4 py-2.5">
                       <ContractBadge type={e.contractType} /> {!e.active && <Badge>Inactive</Badge>}
                       {e.student && <StudentBadge e={e} today={today} />}
+                      {e.availabilityChange && (
+                        <div className="mt-1">
+                          <Badge color="blue">New availability {fmtDay(e.availabilityChange.from)}</Badge>
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-2.5 text-xs text-slate-600">
                       {e.contractType !== 'casual' && <div>Contract {fmtHours(weeklyTarget({ ...data, leaves: [] }, e, ws))}</div>}
@@ -452,29 +459,25 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
           </div>
 
           <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Availability</h3>
-          <div className="space-y-1">
-            {WEEKDAY_LONG.map((d, i) => {
-              const a = e.availability[i] ?? { available: false };
-              const upd = (patch: Partial<typeof a>) => set({ availability: e.availability.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
-              return (
-                <div key={d} className="flex items-center gap-2">
-                  <label className="flex w-28 items-center gap-2 text-sm">
-                    <input type="checkbox" checked={a.available} onChange={(ev) => upd({ available: ev.target.checked })} /> {d}
-                  </label>
-                  {a.available ? (
-                    <>
-                      <input type="time" className="w-24" value={a.from ?? ''} onChange={(ev) => upd({ from: ev.target.value || undefined })} />
-                      <span className="text-xs text-slate-400">to</span>
-                      <input type="time" className="w-24" value={a.to ?? ''} onChange={(ev) => upd({ to: ev.target.value || undefined })} />
-                      {!a.from && !a.to && <span className="text-[11px] text-slate-400">all day</span>}
-                    </>
-                  ) : (
-                    <span className="text-xs text-slate-400">Unavailable</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {e.availabilityChange && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900">
+              <div className="font-semibold">
+                New availability from {fmtDay(e.availabilityChange.from)}
+                {e.availabilityChange.requestedBy && ` — sent by ${e.availabilityChange.requestedBy}`} on {fmtDay(e.availabilityChange.requestedAt.slice(0, 10))}
+              </div>
+              <div className="mt-0.5">{describeAvailability(e.availabilityChange.availability)}</div>
+              <div className="mt-1 flex gap-2">
+                <button className="font-medium underline" onClick={() => set({ availability: e.availabilityChange!.availability, availabilityChange: undefined })}>
+                  Apply now
+                </button>
+                <button className="font-medium underline" onClick={() => set({ availabilityChange: undefined })}>
+                  Discard
+                </button>
+              </div>
+              <div className="mt-1 text-[11px] text-blue-700">The days below are their availability until then.</div>
+            </div>
+          )}
+          <AvailabilityEditor value={e.availability} onChange={(availability) => set({ availability })} />
         </div>
       </div>
     </Modal>
@@ -513,8 +516,8 @@ function StudentSection({ e, set }: { e: Employee; set: (patch: Partial<Employee
           </p>
           {contractWeek * 2 > limit && (
             <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
-              Their contract ({fmtHours(contractWeek)}/week) is above the student limit. While studying, the limit comes first: rosters give them at most{' '}
-              {fmtHours(limit / 2)}/week, and that isn&apos;t counted as short of contract.
+              Their contract ({fmtHours(contractWeek * 2)} per fortnight) is above the student limit. While studying, the {limit}h per fortnight comes
+              first: they can get fewer hours than their contract, split across the weeks as needed, and that isn&apos;t counted as short.
             </p>
           )}
           <div className="grid grid-cols-2 gap-2">
@@ -539,6 +542,7 @@ function StudentSection({ e, set }: { e: Employee; set: (patch: Partial<Employee
               <input type="date" value={b.end} min={b.start} onChange={(ev) => setBreak(i, { end: ev.target.value })} className="w-36" aria-label="Break ends" />
               <input value={b.note ?? ''} onChange={(ev) => setBreak(i, { note: ev.target.value || undefined })} placeholder="e.g. Summer break" className="min-w-0 flex-1" />
               {b.start <= today && today <= b.end && <Badge color="green">Now</Badge>}
+              {b.reportedBy && <span className="text-[11px] text-slate-400">reported by {b.reportedBy}</span>}
               <Button size="sm" variant="ghost" onClick={() => update({ breaks: st.breaks.filter((_, j) => j !== i) })} aria-label="Remove break">
                 <Trash2 size={13} />
               </Button>

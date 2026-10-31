@@ -18,6 +18,10 @@ export interface PortalSettings {
   allowOlder: boolean;
   /** Show periods that aren't published yet (they may still change). */
   showDrafts: boolean;
+  /** Push notification the evening before with tomorrow's shifts. */
+  shiftReminder: boolean;
+  /** Local time (HH:MM, in the business time zone) the reminder goes out. */
+  reminderTime: string;
 }
 
 export const DEFAULT_PORTAL: PortalSettings = {
@@ -30,6 +34,8 @@ export const DEFAULT_PORTAL: PortalSettings = {
   pastPeriods: 2,
   allowOlder: true,
   showDrafts: false,
+  shiftReminder: true,
+  reminderTime: '19:00',
 };
 
 export const portalSettings = (s: Settings): PortalSettings => ({ ...DEFAULT_PORTAL, ...s.portal });

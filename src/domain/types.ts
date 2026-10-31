@@ -22,6 +22,9 @@ export interface CourseBreak {
   start: ISODate;
   end: ISODate;
   note?: string;
+  /** Set when the student reported it from their app. */
+  reportedBy?: string;
+  reportedAt?: string;
 }
 
 export interface StudentVisa {
@@ -30,6 +33,14 @@ export interface StudentVisa {
   /** Scheduled course breaks: no limit on these days. */
   breaks: CourseBreak[];
   visaExpiry?: ISODate;
+}
+
+/** Availability the employee asked for, from a date on (see domain/availability.ts). */
+export interface AvailabilityChange {
+  from: ISODate;
+  availability: DayAvailability[];
+  requestedAt: string;
+  requestedBy?: string;
 }
 
 export interface Employee {
@@ -48,6 +59,8 @@ export interface Employee {
   maxHoursWeek?: number;
   /** A fixed cap per roster period. For student visas use `student`, which follows the visa rules. */
   maxHoursFortnight?: number;
+  /** A change of availability that starts on a later date. */
+  availabilityChange?: AvailabilityChange;
   /** Student visa holder: limited hours while their course is in session (see domain/student.ts). */
   student?: StudentVisa;
   maxDaysWeek: number;
@@ -222,6 +235,8 @@ export interface Settings {
   /** Sick leave of this many days or more needs a medical certificate (0 = never required). */
   sickCertificateDays: number;
   contractRules: Record<ContractType, ContractRule>;
+  /** IANA time zone of the business (e.g. Australia/Sydney), for things that happen at a set time. */
+  timeZone?: string;
   /** What employees see in their portal (defaults when missing). */
   portal?: Partial<PortalSettings>;
 }

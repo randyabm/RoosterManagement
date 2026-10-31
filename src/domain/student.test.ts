@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addDays } from './dates';
+import { addDays, todayISO } from './dates';
+import { applyCommand } from './commands';
 import { generateRoster } from './generator';
 import { findIssues } from './issues';
 import { RosterIndex, weeklyTarget } from './rules';
@@ -55,14 +56,19 @@ describe('student visa limit', () => {
     expect(new RosterIndex({ ...data, shifts: [...data.shifts, work(lucas, '2026-11-24', 8)] }).studyHours(lucas, '2026-11-16')).toBe(40);
   });
 
-  it('puts the student limit before the contract while studying', () => {
+  it('splits the 48h freely across the weeks, and a student held back by the limit is not short of contract', () => {
     const { data, lucas } = lucasData();
     const pt: Employee = { ...lucas, contractType: 'part_time', contractedHours: 30 };
-    expect(weeklyTarget(data, pt, '2026-11-09')).toBe(24);
-    // A week fully on the break follows the contract.
-    expect(weeklyTarget(data, pt, '2026-11-30')).toBe(30);
-    // Not a student: the contract.
-    expect(weeklyTarget(data, { ...pt, student: undefined }, '2026-11-09')).toBe(30);
+    data.employees = data.employees.map((e) => (e.id === pt.id ? pt : e));
+    // No weekly cap: 30h one week, 18h the next.
+    data.shifts = [...days('2026-11-02', 5).map((d) => work(pt, d, 6)), ...days('2026-11-09', 3).map((d) => work(pt, d, 6))];
+    expect(weeklyTarget(data, pt, '2026-11-09')).toBe(30);
+    expect(studentSoft(data, pt, work(pt, '2026-11-08', 6))).toHaveLength(1);
+    const short = findIssues(data, '2026-11-02').filter((i) => i.employeeId === pt.id && i.kind === 'under_target');
+    expect(short).toEqual([]);
+    // Without the student limit the 18h week is short of contract.
+    data.employees = data.employees.map((e) => (e.id === pt.id ? { ...pt, student: undefined } : e));
+    expect(findIssues(data, '2026-11-02').filter((i) => i.employeeId === pt.id && i.kind === 'under_target')).toHaveLength(1);
   });
 
   it('flags fortnights over the limit and visas about to expire', () => {
@@ -82,5 +88,22 @@ describe('student visa limit', () => {
     const idx = new RosterIndex({ ...data, shifts });
     for (const e of data.employees.filter((x) => x.student))
       for (let fs = '2026-11-02'; fs <= '2026-11-16'; fs = addDays(fs, 7)) expect(idx.studyHours(e, fs)).toBeLessThanOrEqual(10);
+  });
+
+  it('lets students report their own course breaks, which count straight away', () => {
+    const { data, lucas } = lucasData();
+    const start = addDays(todayISO(), 10);
+    const end = addDays(start, 20);
+    const r = applyCommand(data, { type: 'reportCourseBreak', employeeId: 'someone-else', start, end, note: ' Mid-year break ' }, { user: 'Lucas Silva', employeeId: lucas.id });
+    const saved = r.data.employees.find((e) => e.id === lucas.id)!.student!.breaks.find((b) => b.start === start)!;
+    expect(saved).toMatchObject({ end, note: 'Mid-year break', reportedBy: 'Lucas Silva' });
+    // The limit no longer applies on those days.
+    expect(new RosterIndex(r.data).evaluate(r.data.employees.find((e) => e.id === lucas.id)!, work(lucas, addDays(start, 1), 12), 'none').soft.filter((m) => m.startsWith(STUDENT_LIMIT))).toEqual([]);
+
+    const ctx = { user: 'Lucas Silva', employeeId: lucas.id };
+    expect(() => applyCommand(data, { type: 'reportCourseBreak', start: end, end: start }, ctx)).toThrow(/first and last day/);
+    expect(() => applyCommand(data, { type: 'reportCourseBreak', start: '2020-01-01', end: '2020-02-01' }, ctx)).toThrow(/already over/);
+    expect(() => applyCommand(data, { type: 'reportCourseBreak', start, end: addDays(start, 200) }, ctx)).toThrow(/6 months/);
+    expect(() => applyCommand(data, { type: 'reportCourseBreak', start, end }, { user: 'Sophie', employeeId: 'emp_sophie' })).toThrow(/student visa/);
   });
 });

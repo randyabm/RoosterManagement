@@ -5,6 +5,7 @@ import type { GenerationReport } from '../domain/generator';
 import type { MoveOption } from '../domain/replacement';
 import { emptyData } from '../domain/seed';
 import type {
+  DayAvailability,
   AppData,
   AttachmentRef,
   Employee,
@@ -74,6 +75,8 @@ interface Actions {
   deleteIncident(id: string): Promise<unknown>;
   reportSick(r: { employeeId?: string; from: ISODate; to: ISODate; note?: string; attachments?: AttachmentRef[] }): Promise<{ leaveId: string; vacated: string[] }>;
   attachToLeave(leaveId: string, attachments: AttachmentRef[]): Promise<unknown>;
+  reportCourseBreak(b: { start: ISODate; end: ISODate; note?: string }): Promise<unknown>;
+  requestAvailability(availability: DayAvailability[]): Promise<{ from: ISODate }>;
   offerShift(shiftId: string, employeeIds: string[]): Promise<unknown>;
   acceptOffer(shiftId: string): Promise<unknown>;
   declineOffer(shiftId: string): Promise<unknown>;
@@ -186,6 +189,8 @@ export const useStore = create<Store>()((set) => {
     deleteIncident: (id) => run({ type: 'deleteIncident', id }),
     reportSick: (r) => run({ type: 'reportSick', ...r }),
     attachToLeave: (leaveId, attachments) => run({ type: 'attachToLeave', leaveId, attachments }),
+    reportCourseBreak: (b) => run({ type: 'reportCourseBreak', ...b }),
+    requestAvailability: (availability) => run({ type: 'requestAvailability', availability }),
     offerShift: (shiftId, employeeIds) => run({ type: 'offerShift', shiftId, employeeIds }),
     acceptOffer: (shiftId) => run({ type: 'acceptOffer', shiftId }),
     declineOffer: (shiftId) => run({ type: 'declineOffer', shiftId }),

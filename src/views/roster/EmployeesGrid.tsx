@@ -1,4 +1,5 @@
 import { fmtShort, mondayOf, WEEKDAY_SHORT, weekdayOf } from '../../domain/dates';
+import { availabilityOn } from '../../domain/availability';
 import { CONTRACT_LABEL, CONTRACT_RANK, LEAVE_INFO, leavesFor, type RosterIndex } from '../../domain/rules';
 import { skillLabel } from '../../domain/skills';
 import type { AppData, ContractType, ISODate } from '../../domain/types';
@@ -75,7 +76,7 @@ export function EmployeesGrid({ data, idx, days, today, conflicts, onOpenShift, 
                   {days.map((d) => {
                     const shifts = idx.shiftsOf(e.id).filter((s) => s.date === d);
                     const leave = leavesFor(data, e.id, d)[0];
-                    const unavailable = !e.availability[weekdayOf(d)]?.available;
+                    const unavailable = !availabilityOn(e, d)?.available;
                     return (
                       <div
                         key={d}

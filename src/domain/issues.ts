@@ -1,6 +1,6 @@
 import { addDays, diffDays, fmtDay, fmtHours, inRange, mondayOf, todayISO } from './dates';
 import { LEAVE_INFO, RosterIndex, maxConsecutiveDays, maxOvertimeWeek, leaveBlocksShift, sortShifts, timeLabel, weeklyMax, weeklyTarget } from './rules';
-import type { AppData, ISODate } from './types';
+import type { AppData, Employee, ISODate } from './types';
 import { trainedFor } from './skills';
 import { VISA_WARNING_DAYS, studyLimit, visaDaysLeft } from './student';
 
@@ -41,6 +41,12 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   student_limit: 'Student visa limit',
   visa: 'Visa expiring',
 };
+
+/** Whether a fortnight that includes this week already has all the study-time hours the visa allows. */
+function atStudyLimit(idx: RosterIndex, emp: Employee, weekStart: ISODate): boolean {
+  const limit = studyLimit(emp);
+  return limit != null && [addDays(weekStart, -7), weekStart].some((fs) => idx.studyHours(emp, fs) >= limit - 0.01);
+}
 
 export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
   const periodEnd = addDays(periodStart, data.settings.periodDays - 1);
@@ -94,7 +100,8 @@ export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
       // Hours above max that are already counted as overtime are reported as overtime instead.
       if (hours - idx.overtimeHours(emp.id, ws) > max + 0.01)
         issues.push({ kind: 'over_max', severity: 'medium', text: `${emp.name}: ${fmtHours(hours)} / max ${fmtHours(max)} (week of ${fmtDay(ws)})`, employeeId: emp.id, date: ws });
-      else if (emp.contractType !== 'casual' && target - hours >= 1)
+      // A student who reached the visa limit in a fortnight with this week isn't short: the limit comes first.
+      else if (emp.contractType !== 'casual' && target - hours >= 1 && !atStudyLimit(idx, emp, ws))
         issues.push({ kind: 'under_target', severity: 'low', text: `${emp.name}: ${fmtHours(hours)} / contract ${fmtHours(target)} (week of ${fmtDay(ws)})`, employeeId: emp.id, date: ws });
     }
     for (let w = 0; w < data.settings.periodDays; w += 7) {

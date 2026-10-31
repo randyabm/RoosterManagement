@@ -1,7 +1,8 @@
-import { absoluteSpan, addDays, fmtHours, fmtShort, minutesOf, mondayOf, periodStartFor, spanMinutes, weekdayOf } from './dates';
+import { absoluteSpan, addDays, fmtHours, fmtShort, minutesOf, mondayOf, periodStartFor, spanMinutes } from './dates';
+import { availabilityOn } from './availability';
 import type { AppData, ContractType, Employee, ISODate, Leave, LeaveType, Shift } from './types';
 import { trainedFor } from './skills';
-import { STUDENT_LIMIT, fortnightsAround, studentWeekCap, studying, studyLimit } from './student';
+import { STUDENT_LIMIT, fortnightsAround, studying, studyLimit } from './student';
 
 export const CONTRACT_LABEL: Record<ContractType, string> = {
   full_time: 'Full time',
@@ -57,7 +58,7 @@ export function paidLeaveHoursInWeek(data: AppData, emp: Employee, weekStart: IS
   let days = 0;
   for (let i = 0; i < 7; i++) {
     const date = addDays(weekStart, i);
-    if (!emp.availability[weekdayOf(date)]?.available) continue;
+    if (!availabilityOn(emp, date)?.available) continue;
     const full = data.leaves.some(
       (l) => l.employeeId === emp.id && LEAVE_INFO[l.type].paid && leaveCovers(l, date) && !(l.from && l.to),
     );
@@ -68,10 +69,7 @@ export function paidLeaveHoursInWeek(data: AppData, emp: Employee, weekStart: IS
 
 /** Hours the employee should get this week (their contract), net of paid leave. */
 export function weeklyTarget(data: AppData, emp: Employee, weekStart: ISODate): number {
-  const contract = emp.minHoursWeek ?? (emp.contractType === 'casual' ? 0 : emp.contractedHours);
-  // While studying, the student visa limit comes before the contract.
-  const cap = studentWeekCap(emp, weekStart);
-  const base = cap == null ? contract : Math.min(contract, cap);
+  const base = emp.minHoursWeek ?? (emp.contractType === 'casual' ? 0 : emp.contractedHours);
   return Math.max(0, base - paidLeaveHoursInWeek(data, emp, weekStart));
 }
 
@@ -264,7 +262,7 @@ export class RosterIndex {
     }
     if (sameDay >= settings.maxShiftsPerDay) out.soft.push('Already has a shift that day');
 
-    const av = emp.availability[weekdayOf(shift.date)];
+    const av = availabilityOn(emp, shift.date);
     if (!av?.available) out.soft.push('Not available on this weekday');
     else if (av.from && av.to) {
       const [as, ae] = spanMinutes(av.from, av.to);

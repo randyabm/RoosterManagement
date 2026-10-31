@@ -1,4 +1,5 @@
-import { diffDays, fmtDay } from './dates';
+import { WEEKDAY_LONG, diffDays, fmtDay } from './dates';
+import { availabilityStart, describeAvailability, settleAvailability } from './availability';
 import { generateRoster, type GenerationReport } from './generator';
 import { isPublished, periodEnd, versionsOf } from './history';
 import { addDays } from './dates';
@@ -9,6 +10,8 @@ import { normalizeSkillSlots, withNormalizedSkills } from './skills';
 import type {
   AppData,
   AttachmentRef,
+  CourseBreak,
+  DayAvailability,
   Employee,
   HHmm,
   ISODate,
@@ -66,6 +69,8 @@ export type Command =
    * records the leave and leaves their shifts in those days to cover.
    */
   | { type: 'reportSick'; employeeId?: string; from: ISODate; to: ISODate; note?: string; attachments?: AttachmentRef[] }
+  | { type: 'reportCourseBreak'; employeeId?: string; start: ISODate; end: ISODate; note?: string }
+  | { type: 'requestAvailability'; employeeId?: string; availability: DayAvailability[] }
   /** Adds supporting documents (e.g. a medical certificate) to a leave record. */
   | { type: 'attachToLeave'; leaveId: string; attachments: AttachmentRef[] }
   /** Offers a vacant shift to employees through the app (they get a notification). */
@@ -95,6 +100,19 @@ function withPhone(e: Employee): Employee {
   const phone = normalizePhone(raw);
   if (!phone) throw new CommandError(`"${raw}" is not a valid mobile number (${PHONE_HELP})`);
   return { ...e, phone };
+}
+
+/** Seven days, each available or not, with an optional window. */
+function validAvailability(list: DayAvailability[]): DayAvailability[] {
+  if (!Array.isArray(list) || list.length !== 7) throw new CommandError('Give your availability for each day of the week');
+  const hm = /^([01]\d|2[0-3]):[0-5]\d$/;
+  return list.map((d, i) => {
+    if (!d?.available) return { available: false };
+    if (!d.from && !d.to) return { available: true };
+    if (!d.from || !d.to || !hm.test(d.from) || !hm.test(d.to)) throw new CommandError(`${WEEKDAY_LONG[i]}: give both times as HH:MM, or leave both empty for all day`);
+    if (d.from >= d.to) throw new CommandError(`${WEEKDAY_LONG[i]}: the end time is before the start time`);
+    return { available: true, from: d.from, to: d.to };
+  });
 }
 
 /** Course breaks in order, each with its end on or after its start. */
@@ -185,7 +203,7 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     case 'setSettings':
       return done({ settings: { ...s.settings, ...cmd.patch } });
     case 'upsertEmployee': {
-      const employees = upsert(s.employees, normalizeSkillSlots(withStudent(withPhone(cmd.employee)), s.positions));
+      const employees = upsert(s.employees, normalizeSkillSlots(withStudent(withPhone(settleAvailability(cmd.employee, now.slice(0, 10)))), s.positions));
       assertUniqueExternalIds(employees, 'employee');
       return done({ employees });
     }
@@ -487,6 +505,41 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
         summary: `${where(s, x)} offered to ${people.length === 1 ? people[0].name : `${people.length} people (${people.map((e) => e.name).join(', ')})`}`,
       });
       return done({ shifts: s.shifts.map((y) => (y.id === x.id ? { ...y, offer } : y)), incidents: [...s.incidents, log] });
+    }
+    case 'reportCourseBreak': {
+      // Students register their own course breaks; no approval: the visa limit lifts on those days.
+      const empId = ctx.employeeId ?? cmd.employeeId;
+      const emp = s.employees.find((e) => e.id === empId);
+      if (!emp) throw new CommandError(ctx.employeeId !== undefined || !cmd.employeeId ? 'Your account is not linked to an employee' : 'Unknown employee');
+      if (!emp.student) throw new CommandError('Course breaks are only for staff on a student visa');
+      const today = now.slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(cmd.start ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(cmd.end ?? '') || cmd.end < cmd.start)
+        throw new CommandError('Choose the first and last day of the break');
+      if (cmd.end < today) throw new CommandError('That break is already over');
+      if (diffDays(cmd.end, cmd.start) > 185) throw new CommandError('A course break can be at most 6 months');
+      const brk: CourseBreak = { start: cmd.start, end: cmd.end, note: cmd.note?.trim().slice(0, 100) || undefined, ...(ctx.employeeId ? { reportedBy: ctx.user ?? emp.name, reportedAt: now } : {}) };
+      const updated = withStudent({ ...emp, student: { ...emp.student, breaks: [...emp.student.breaks, brk] } });
+      return done({ employees: upsert(s.employees, updated) }, brk);
+    }
+    case 'requestAvailability': {
+      // Employees set their own availability; it starts with the first period that has no roster yet.
+      const empId = ctx.employeeId ?? cmd.employeeId;
+      const emp = s.employees.find((e) => e.id === empId);
+      if (!emp) throw new CommandError(ctx.employeeId !== undefined || !cmd.employeeId ? 'Your account is not linked to an employee' : 'Unknown employee');
+      const availability = validAvailability(cmd.availability);
+      const today = now.slice(0, 10);
+      const from = availabilityStart(s, today);
+      const updated: Employee =
+        from <= today
+          ? { ...emp, availability, availabilityChange: undefined }
+          : { ...emp, availabilityChange: { from, availability, requestedAt: now, requestedBy: ctx.user ?? emp.name } };
+      const log = incident({
+        date: today,
+        type: 'note',
+        employeeId: emp.id,
+        summary: `${emp.name} changed their availability${from <= today ? '' : ` from ${fmtDay(from)}`}: ${describeAvailability(availability)}`,
+      });
+      return done({ employees: upsert(s.employees, updated), incidents: [...s.incidents, log] }, { from });
     }
     case 'acceptOffer': {
       const x = shiftById(cmd.shiftId);
