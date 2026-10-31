@@ -42,6 +42,11 @@ export interface Employee {
   allowOvertime?: boolean;
   /** Position ids the employee is trained for. The first one is their main position. */
   skills: string[];
+  /**
+   * Per position in `skills`: the only slots (shift template ids) the person can do. A position
+   * without an entry means every slot of it. See `domain/skills.ts`.
+   */
+  skillSlots?: Record<string, string[]>;
   /** Positions the employee is currently learning (shadowing a trained colleague). */
   trainingFor?: string[];
   availability: DayAvailability[]; // length 7, index = Weekday

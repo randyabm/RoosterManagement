@@ -6,6 +6,7 @@ import { latestVersion } from '../domain/history';
 import { ISSUE_LABEL, findIssues, type Issue } from '../domain/issues';
 import { RosterIndex, isOk, shiftHours, timeLabel } from '../domain/rules';
 import type { ISODate } from '../domain/types';
+import { trainedFor } from '../domain/skills';
 import { ShiftPanel } from '../components/ShiftPanel';
 import { Badge, Button, Modal } from '../components/ui';
 import { useData, useIndex } from '../store/hooks';
@@ -447,7 +448,7 @@ function QuickAssign({ employeeId, date, onClose }: { employeeId: string; date: 
   const idx = new RosterIndex(data);
   const pos = new Map(data.positions.map((p) => [p.id, p]));
   const options = data.shifts
-    .filter((s) => s.date === date && !s.employeeId && !s.tempWorker && emp.skills.includes(s.positionId))
+    .filter((s) => s.date === date && !s.employeeId && !s.tempWorker && trainedFor(emp, s.positionId, s.templateId))
     .map((s) => ({ s, ev: idx.evaluate(emp, s, 'max') }));
   return (
     <Modal title={`${emp.name} · ${fmtDay(date)}`} onClose={onClose}>

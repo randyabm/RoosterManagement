@@ -1,6 +1,7 @@
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { WEEKDAY_SHORT, fmtShort, mondayOf, todayISO } from '../domain/dates';
+import { trainedFor } from '../domain/skills';
 import type { RecurringAssignment } from '../domain/types';
 import { uid } from '../domain/uid';
 import { Badge, Button, ContractBadge, Empty, Field, Modal, PageHeader, WeekdayPicker } from '../components/ui';
@@ -56,7 +57,7 @@ export function RecurringView() {
                 const e = emp.get(r.employeeId);
                 const p = pos.get(r.positionId);
                 const t = p?.shifts.find((x) => x.id === r.templateId);
-                const missingSkill = e && !e.skills.includes(r.positionId);
+                const missingSkill = e && !trainedFor(e, r.positionId, r.templateId);
                 return (
                   <tr key={r.id} className="border-t border-slate-100">
                     <td className="px-4 py-2.5">
@@ -176,7 +177,9 @@ function RecurringForm({ initial, onClose }: { initial: RecurringAssignment; onC
             </select>
           </Field>
         </div>
-        {emp && !emp.skills.includes(r.positionId) && <p className="text-xs text-red-600">{emp.name} is not trained for this position.</p>}
+        {emp && !trainedFor(emp, r.positionId, r.templateId) && (
+          <p className="text-xs text-red-600">{emp.name} is not trained for this {emp.skills.includes(r.positionId) ? 'slot' : 'position'}.</p>
+        )}
         <Field label="Days">
           <WeekdayPicker value={r.days} onChange={(days) => setR({ ...r, days })} />
         </Field>

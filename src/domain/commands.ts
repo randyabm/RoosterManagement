@@ -4,6 +4,7 @@ import { isPublished, periodEnd, versionsOf } from './history';
 import { addDays } from './dates';
 import { LEAVE_INFO, RosterIndex, leaveBlocksShift, shiftHours, timeLabel } from './rules';
 import { demoData, emptyData } from './seed';
+import { normalizeSkillSlots, withNormalizedSkills } from './skills';
 import type {
   AppData,
   AttachmentRef,
@@ -162,7 +163,7 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     case 'setSettings':
       return done({ settings: { ...s.settings, ...cmd.patch } });
     case 'upsertEmployee': {
-      const employees = upsert(s.employees, cmd.employee);
+      const employees = upsert(s.employees, normalizeSkillSlots(cmd.employee, s.positions));
       assertUniqueExternalIds(employees, 'employee');
       return done({ employees });
     }
@@ -176,14 +177,18 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     case 'upsertPosition': {
       const positions = upsert(s.positions, cmd.position);
       assertUniqueExternalIds(positions, 'position');
-      return done({ positions });
+      // Slots removed from the position disappear from the people limited to them.
+      return done({ positions, employees: withNormalizedSkills(s.employees, positions) });
     }
     case 'deletePosition':
       return done({
         positions: s.positions.filter((p) => p.id !== cmd.id),
         recurring: s.recurring.filter((r) => r.positionId !== cmd.id),
         shifts: s.shifts.filter((x) => x.positionId !== cmd.id),
-        employees: s.employees.map((e) => (e.skills.includes(cmd.id) ? { ...e, skills: e.skills.filter((k) => k !== cmd.id) } : e)),
+        employees: withNormalizedSkills(
+          s.employees.map((e) => (e.skills.includes(cmd.id) ? { ...e, skills: e.skills.filter((k) => k !== cmd.id) } : e)),
+          s.positions.filter((p) => p.id !== cmd.id),
+        ),
       });
     case 'upsertRecurring':
       return done({ recurring: upsert(s.recurring, cmd.recurring) });
@@ -381,14 +386,24 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     case 'completeTraining': {
       const emp = s.employees.find((e) => e.id === cmd.employeeId);
       if (!emp) return done({});
-      const hours = s.shifts
-        .filter((x) => x.training && x.employeeId === emp.id && x.positionId === cmd.positionId && x.date <= now.slice(0, 10))
-        .reduce((a, x) => a + shiftHours(x), 0);
-      const employees = s.employees.map((e) =>
-        e.id === emp.id
-          ? { ...e, skills: e.skills.includes(cmd.positionId) ? e.skills : [...e.skills, cmd.positionId], trainingFor: (e.trainingFor ?? []).filter((p) => p !== cmd.positionId) }
-          : e,
+      const trained = s.shifts.filter((x) => x.training && x.employeeId === emp.id && x.positionId === cmd.positionId && x.date <= now.slice(0, 10));
+      const hours = trained.reduce((a, x) => a + shiftHours(x), 0);
+      // Someone already limited to some slots of the position gains the slots they trained on;
+      // otherwise they become trained for the whole position.
+      const only = emp.skills.includes(cmd.positionId) ? emp.skillSlots?.[cmd.positionId] : undefined;
+      const skillSlots = only
+        ? { ...emp.skillSlots, [cmd.positionId]: [...new Set([...only, ...trained.flatMap((x) => (x.templateId ? [x.templateId] : []))])] }
+        : (({ [cmd.positionId]: _, ...rest }) => rest)(emp.skillSlots ?? {});
+      const updated = normalizeSkillSlots(
+        {
+          ...emp,
+          skills: emp.skills.includes(cmd.positionId) ? emp.skills : [...emp.skills, cmd.positionId],
+          trainingFor: (emp.trainingFor ?? []).filter((p) => p !== cmd.positionId),
+          skillSlots,
+        },
+        s.positions,
       );
+      const employees = s.employees.map((e) => (e.id === emp.id ? updated : e));
       const pos = s.positions.find((p) => p.id === cmd.positionId)?.name ?? '?';
       const log = incident({ date: now.slice(0, 10), type: 'training', employeeId: emp.id, summary: `${emp.name} is now trained for ${pos} (${Math.round(hours * 10) / 10}h of training shifts)` });
       return done({ employees, incidents: [...s.incidents, log] });
@@ -502,7 +517,10 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
       const ids = new Set(positions.map((p) => p.id));
       const employees = mergeById(
         s.employees,
-        cmd.employees.map((e) => ({ ...e, skills: e.skills.filter((k) => ids.has(k)), ...(e.trainingFor ? { trainingFor: e.trainingFor.filter((k) => ids.has(k)) } : {}) })),
+        withNormalizedSkills(
+          cmd.employees.map((e) => ({ ...e, skills: e.skills.filter((k) => ids.has(k)), ...(e.trainingFor ? { trainingFor: e.trainingFor.filter((k) => ids.has(k)) } : {}) })),
+          positions,
+        ),
       );
       assertUniqueExternalIds(employees, 'employee');
       const added = cmd.employees.filter((e) => !s.employees.some((x) => x.id === e.id)).length;

@@ -1,5 +1,6 @@
 import { absoluteSpan, addDays, minutesOf, mondayOf, periodStartFor, spanMinutes, weekdayOf } from './dates';
 import type { AppData, ContractType, Employee, ISODate, Leave, LeaveType, Shift } from './types';
+import { trainedFor } from './skills';
 
 export const CONTRACT_LABEL: Record<ContractType, string> = {
   full_time: 'Full time',
@@ -223,7 +224,8 @@ export class RosterIndex {
     const { settings } = this.data;
     if (!emp.active) out.hard.push('Employee is inactive');
     // A trainee is learning the position, so they don't need to be trained for it yet.
-    if (!shift.training && !emp.skills.includes(shift.positionId)) out.hard.push('Not trained for this position');
+    if (!shift.training && !trainedFor(emp, shift.positionId, shift.templateId))
+      out.hard.push(emp.skills.includes(shift.positionId) ? 'Not trained for this slot' : 'Not trained for this position');
 
     const leave = this.data.leaves.find((l) => l.employeeId === emp.id && leaveBlocksShift(l, shift));
     if (leave) out.hard.push(`On ${LEAVE_INFO[leave.type].label}`);

@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { WEEKDAY_LONG, fmtHours, mondayOf, todayISO } from '../domain/dates';
 import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, shiftHours, weeklyMax, weeklyTarget } from '../domain/rules';
 import { PALETTE } from '../domain/seed';
-import type { ContractType, Employee } from '../domain/types';
+import { limitedSlots, setWholePosition, skillLabel, toggleSlot, trainedSlots } from '../domain/skills';
+import type { ContractType, Employee, Position } from '../domain/types';
 import { uid } from '../domain/uid';
 import { ImportExportButtons } from '../components/ImportWizard';
 import { LoadBar } from '../components/LoadBar';
@@ -117,12 +118,15 @@ export function EmployeesView() {
                             <GraduationCap size={10} /> {pos.get(s)?.name ?? '?'}
                           </span>
                         ))}
-                        {e.skills.map((s, i) => (
-                          <span key={s} className="rounded px-1.5 py-0.5 text-[11px] font-medium text-white" style={{ background: pos.get(s)?.color ?? '#94a3b8' }}>
-                            {i === 0 ? '★ ' : ''}
-                            {pos.get(s)?.name ?? '?'}
-                          </span>
-                        ))}
+                        {e.skills.map((s, i) => {
+                          const p = pos.get(s);
+                          return (
+                            <span key={s} className="rounded px-1.5 py-0.5 text-[11px] font-medium text-white" style={{ background: p?.color ?? '#94a3b8' }}>
+                              {i === 0 ? '★ ' : ''}
+                              {p ? skillLabel(e, p) : '?'}
+                            </span>
+                          );
+                        })}
                       </div>
                     </td>
                     <td className="px-4 py-2.5">{e.active && <LoadBar load={weekLoad(data, idx, e, today)} />}</td>
@@ -156,11 +160,13 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
   const set = (patch: Partial<Employee>) => setE((p) => ({ ...p, ...patch }));
   const rule = data.settings.contractRules[e.contractType];
 
-  const toggleSkill = (id: string) =>
-    set({
-      skills: e.skills.includes(id) ? e.skills.filter((s) => s !== id) : [...e.skills, id],
-      trainingFor: (e.trainingFor ?? []).filter((t) => t !== id),
-    });
+  // Ticking the position is the shortcut for all of its slots; a partly trained position ticks it fully.
+  const toggleSkill = (p: Position) => {
+    const full = e.skills.includes(p.id) && !limitedSlots(e, p);
+    setE((x) => ({ ...setWholePosition(x, p.id, !full), trainingFor: (x.trainingFor ?? []).filter((t) => t !== p.id) }));
+  };
+  const toggleSlotSkill = (p: Position, templateId: string) =>
+    setE((x) => ({ ...toggleSlot(x, p, templateId), trainingFor: (x.trainingFor ?? []).filter((t) => t !== p.id) }));
   const toggleTraining = (id: string) =>
     set({ trainingFor: e.trainingFor?.includes(id) ? e.trainingFor.filter((t) => t !== id) : [...(e.trainingFor ?? []), id] });
   const today = todayISO();
@@ -310,20 +316,57 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
           <div className="space-y-1">
             {data.positions.map((p) => {
               const on = e.skills.includes(p.id);
+              const partial = on && limitedSlots(e, p);
+              const slots = trainedSlots(e, p);
               const main = e.skills[0] === p.id;
               return (
-                <div key={p.id} className="flex items-center gap-2 rounded-md px-2 py-1 hover:bg-slate-50">
-                  <input type="checkbox" checked={on} onChange={() => toggleSkill(p.id)} />
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />
-                  <span className="flex-1 text-sm">{p.name}</span>
-                  {on &&
-                    (main ? (
-                      <Badge color="blue">Main</Badge>
-                    ) : (
-                      <button className="text-[11px] text-slate-400 hover:text-blue-600" onClick={() => makeMain(p.id)}>
-                        Make main
-                      </button>
-                    ))}
+                <div key={p.id} className="rounded-md px-2 py-1 hover:bg-slate-50">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={on && !partial}
+                      ref={(el) => {
+                        if (el) el.indeterminate = partial;
+                      }}
+                      onChange={() => toggleSkill(p)}
+                      title={p.shifts.length > 1 ? 'All slots' : undefined}
+                    />
+                    <span className="h-2.5 w-2.5 rounded-full" style={{ background: p.color }} />
+                    <span className="flex-1 text-sm">
+                      {p.name}
+                      {partial && <span className="ml-1.5 text-[11px] text-slate-400">{slots.length} of {p.shifts.length} slots</span>}
+                    </span>
+                    {on &&
+                      (main ? (
+                        <Badge color="blue">Main</Badge>
+                      ) : (
+                        <button className="text-[11px] text-slate-400 hover:text-blue-600" onClick={() => makeMain(p.id)}>
+                          Make main
+                        </button>
+                      ))}
+                  </div>
+                  {p.shifts.length > 1 && (
+                    <div className="ml-6 mt-1 flex flex-wrap gap-1" role="group" aria-label={`${p.name} slots`}>
+                      {p.shifts.map((t) => {
+                        const slotOn = slots.includes(t.id);
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            aria-pressed={slotOn}
+                            onClick={() => toggleSlotSkill(p, t.id)}
+                            title={`${t.name} ${t.start}–${t.end}`}
+                            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                              slotOn ? 'border-transparent text-white' : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300'
+                            }`}
+                            style={slotOn ? { background: p.color } : undefined}
+                          >
+                            {t.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -2,6 +2,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { WEEKDAY_SHORT, fmtHours } from '../domain/dates';
 import { shiftHours } from '../domain/rules';
+import { trainedFor } from '../domain/skills';
 import type { Position, PositionPriority, ShiftTemplate } from '../domain/types';
 import { uid } from '../domain/uid';
 import { ImportExportButtons } from '../components/ImportWizard';
@@ -74,6 +75,7 @@ export function PositionsView() {
                         </div>
                       </td>
                       <td className="py-1.5 text-right text-slate-600">×{t.headcount}</td>
+                      <SlotCover n={trained.filter((e) => trainedFor(e, p.id, t.id)).length} of={trained.length} />
                     </tr>
                   ))}
                 </tbody>
@@ -207,5 +209,15 @@ function PositionForm({ initial, onClose }: { initial: Position; onClose: () => 
         ))}
       </div>
     </Modal>
+  );
+}
+
+/** Only shown for slots that fewer of the position's trained people can do. */
+function SlotCover({ n, of }: { n: number; of: number }) {
+  if (n === of) return null;
+  return (
+    <td className={`whitespace-nowrap py-1.5 pl-2 text-right ${n < 3 ? 'font-semibold text-amber-600' : 'text-slate-400'}`} title="Active people trained for this slot">
+      {n} trained
+    </td>
   );
 }

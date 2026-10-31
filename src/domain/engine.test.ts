@@ -5,6 +5,7 @@ import { findIssues } from './issues';
 import { suggestReplacements } from './replacement';
 import { RosterIndex, leaveBlocksShift, shiftHours, weeklyMax } from './rules';
 import { demoData } from './seed';
+import { trainedFor } from './skills';
 import type { AppData } from './types';
 
 function fresh(): { data: AppData; ps: string } {
@@ -22,7 +23,7 @@ describe('generateRoster', () => {
     for (const s of data.shifts) {
       if (!s.employeeId) continue;
       const e = emp.get(s.employeeId)!;
-      expect(e.skills).toContain(s.positionId);
+      expect(trainedFor(e, s.positionId, s.templateId)).toBe(true);
       expect(data.leaves.some((l) => l.employeeId === e.id && leaveBlocksShift(l, s))).toBe(false);
       expect(idx.evaluate(e, s, 'none').hard).toEqual([]);
     }

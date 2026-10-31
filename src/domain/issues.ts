@@ -1,6 +1,7 @@
 import { addDays, diffDays, fmtDay, fmtHours, inRange, mondayOf } from './dates';
 import { LEAVE_INFO, RosterIndex, maxConsecutiveDays, maxOvertimeWeek, leaveBlocksShift, sortShifts, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, ISODate } from './types';
+import { trainedFor } from './skills';
 
 export type IssueKind = 'uncovered' | 'leave_conflict' | 'trainer_missing' | 'overlap' | 'over_max' | 'overtime' | 'streak' | 'under_target' | 'skill' | 'rest';
 
@@ -59,7 +60,7 @@ export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
           employeeId: emp.id,
           date: s.date,
         });
-    } else if (!emp.skills.includes(s.positionId))
+    } else if (!trainedFor(emp, s.positionId, s.templateId))
       issues.push({ kind: 'skill', severity: 'medium', text: `${emp.name} is not trained — ${where}`, shiftId: s.id, employeeId: emp.id, date: s.date });
     const ev = idx.evaluate(emp, s, 'none');
     if (ev.hard.some((h) => h.startsWith('Already working')))

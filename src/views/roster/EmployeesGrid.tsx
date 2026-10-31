@@ -1,5 +1,6 @@
 import { fmtShort, mondayOf, WEEKDAY_SHORT, weekdayOf } from '../../domain/dates';
 import { CONTRACT_LABEL, CONTRACT_RANK, LEAVE_INFO, leavesFor, type RosterIndex } from '../../domain/rules';
+import { skillLabel } from '../../domain/skills';
 import type { AppData, ContractType, ISODate } from '../../domain/types';
 import { LoadBar } from '../../components/LoadBar';
 import { weekLoad } from '../../store/hooks';
@@ -63,7 +64,7 @@ export function EmployeesGrid({ data, idx, days, today, conflicts, onOpenShift, 
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: e.color }} />
                     <div className="min-w-0">
                       <div className="truncate text-xs font-medium text-slate-800">{e.name}</div>
-                      <div className="truncate text-[10px] text-slate-400">{e.skills.map((s) => pos.get(s)?.name).filter(Boolean).join(' · ')}</div>
+                      <div className="truncate text-[10px] text-slate-400">{e.skills.flatMap((s) => (pos.get(s) ? [skillLabel(e, pos.get(s)!)] : [])).join(' · ')}</div>
                     </div>
                   </div>
                   {weeks.map((w) => (

@@ -1,5 +1,6 @@
 import { leaveBlocksShift, CONTRACT_LABEL, LEAVE_INFO } from './rules';
 import { PALETTE } from './seed';
+import { skillLabel } from './skills';
 import type { AppData, ContractType, DayAvailability, Employee, ISODate, Leave, LeaveType, Position, PositionPriority, ShiftTemplate, Weekday } from './types';
 import { uid } from './uid';
 
@@ -35,7 +36,7 @@ export const FIELDS: Record<ImportKind, FieldDef[]> = {
     { key: 'maxHoursWeek', label: 'Max hours / week', example: '', aliases: ['max hours', 'maximum hours', 'max weekly hours', 'horas maximas'] },
     { key: 'maxHoursFortnight', label: 'Max hours / fortnight', hint: 'e.g. 48 for student visas', example: '', aliases: ['max hours fortnight', 'fortnightly max', 'max per fortnight', 'max fortnight hours'] },
     { key: 'maxDaysWeek', label: 'Max days / week', example: 5, aliases: ['max days', 'days per week', 'max days per week', 'dias maximos'] },
-    { key: 'positions', label: 'Positions', hint: 'Comma separated; the first one is the main position', example: 'Supervisor, Barista', aliases: ['skills', 'roles', 'role', 'areas', 'area', 'trained positions', 'position', 'job title', 'posiciones', 'posicion', 'cargo'] },
+    { key: 'positions', label: 'Positions', hint: 'Comma separated; the first one is the main position. Only some slots: Early (E1, E3)', example: 'Supervisor, Barista', aliases: ['skills', 'roles', 'role', 'areas', 'area', 'trained positions', 'position', 'job title', 'posiciones', 'posicion', 'cargo'] },
     { key: 'trainingFor', label: 'In training for', hint: 'Positions being learned, comma separated', example: '', aliases: ['in training', 'training for', 'learning', 'en entrenamiento', 'aprendiendo'] },
     { key: 'availableDays', label: 'Available days', hint: 'e.g. Mon-Fri, or Mon, Wed, Sat', example: 'Mon-Sun', aliases: ['availability', 'days available', 'available', 'disponibilidad', 'dias disponibles'] },
     { key: 'active', label: 'Active', hint: 'Yes / No (also Active / Terminated)', example: 'Yes', aliases: ['status', 'employment status active', 'estado', 'activo'] },
@@ -355,6 +356,23 @@ const getter = (ctx: Ctx, cells: Cell[]) => (key: string) => (ctx.mapping[key] !
 
 const key = (s: string | undefined) => normalize(s ?? '');
 
+/** Splits "Early (E1, E3), Barista" into ["Early (E1, E3)", "Barista"]: separators inside brackets stay. */
+function splitList(cell: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const ch of cell) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && /[,;|/\n]/.test(ch)) {
+      out.push(cur);
+      cur = '';
+    } else cur += ch;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
 function diffFields<T extends object>(before: T, after: T, labels: Record<string, string>): string[] {
   return Object.keys({ ...before, ...after })
     .filter((k) => JSON.stringify((before as Record<string, unknown>)[k]) !== JSON.stringify((after as Record<string, unknown>)[k]))
@@ -363,7 +381,7 @@ function diffFields<T extends object>(before: T, after: T, labels: Record<string
 
 const EMPLOYEE_LABELS: Record<string, string> = {
   externalId: 'External ID', name: 'name', email: 'email', phone: 'phone', contractType: 'employment type', contractedHours: 'hours',
-  maxHoursWeek: 'max/week', maxHoursFortnight: 'max/fortnight', maxDaysWeek: 'max days', skills: 'positions', trainingFor: 'in training', availability: 'availability', active: 'active', notes: 'notes',
+  maxHoursWeek: 'max/week', maxHoursFortnight: 'max/fortnight', maxDaysWeek: 'max days', skills: 'positions', skillSlots: 'positions', trainingFor: 'in training', availability: 'availability', active: 'active', notes: 'notes',
 };
 
 const DEFAULT_HOURS: Record<ContractType, number> = { full_time: 38, part_time: 20, casual: 0 };
@@ -460,9 +478,24 @@ export function previewEmployees(data: AppData, ctx: Ctx): Preview<Employee> {
     const notes = text(get('notes'));
     if (notes) e.notes = notes;
 
-    const positionIds = (cell: string): string[] => {
+    const positionIds = (cell: string, slots?: Record<string, string[]>): string[] => {
       const ids: string[] = [];
-      for (const raw of cell.split(/[,;|/\n]+/).map((s) => s.trim()).filter(Boolean)) {
+      for (let raw of splitList(cell)) {
+        // "Early (E1, E3)": only those slots of the position, unless the whole text is a position name.
+        const limited = !posByKey.has(key(raw)) && /^(.+?)\s*\((.*)\)$/.exec(raw);
+        if (limited) {
+          raw = limited[1].trim();
+          const p = posByKey.get(key(raw));
+          const names = splitList(limited[2]);
+          const found = p ? p.shifts.filter((t) => names.some((n) => key(n) === key(t.name))) : [];
+          const unknown = names.filter((n) => !found.some((t) => key(t.name) === key(n)));
+          if (!p) warnings.push(`Unknown position "${raw}" is skipped (slots can only be given for existing positions)`);
+          else if (unknown.length) warnings.push(`${raw} has no slot ${unknown.map((n) => `"${n}"`).join(', ')}`);
+          if (!p || !found.length) continue;
+          if (!ids.includes(p.id)) ids.push(p.id);
+          if (slots && found.length < p.shifts.length) slots[p.id] = found.map((t) => t.id);
+          continue;
+        }
         let p = posByKey.get(key(raw)) ?? newPositions.get(key(raw));
         if (!p) {
           p = { id: uid('pos'), name: raw, color: PALETTE[(data.positions.length + newPositions.size + 3) % PALETTE.length], priority: 2, active: true, shifts: [] };
@@ -474,7 +507,12 @@ export function previewEmployees(data: AppData, ctx: Ctx): Preview<Employee> {
       return ids;
     };
     const skillsCell = text(get('positions'));
-    if (skillsCell) e.skills = positionIds(skillsCell);
+    if (skillsCell) {
+      const slots: Record<string, string[]> = {};
+      e.skills = positionIds(skillsCell, slots);
+      if (Object.keys(slots).length) e.skillSlots = slots;
+      else delete e.skillSlots;
+    }
     const trainingCell = text(get('trainingFor'));
     if (trainingCell) {
       // Already trained in a position = not in training for it.
@@ -704,7 +742,7 @@ export function exportSheet(kind: ImportKind, data: AppData): Sheet {
         e.maxHoursWeek ?? '',
         e.maxHoursFortnight ?? '',
         e.maxDaysWeek,
-        e.skills.map((s) => pos.get(s)?.name).filter(Boolean).join(', '),
+        e.skills.flatMap((s) => (pos.get(s) ? [skillLabel(e, pos.get(s)!)] : [])).join(', '),
         (e.trainingFor ?? []).map((s) => pos.get(s)?.name).filter(Boolean).join(', '),
         formatDays(e.availability.flatMap((a, i) => (a.available ? [i] : []))),
         e.active ? 'Yes' : 'No',

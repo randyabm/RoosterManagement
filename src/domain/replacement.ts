@@ -1,6 +1,7 @@
 import { absoluteSpan, fmtDay, fmtHours, mondayOf, todayISO } from './dates';
 import { RosterIndex, maxOvertimeWeek, shiftHours, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, Employee, Shift } from './types';
+import { trainedFor } from './skills';
 
 const EPS = 0.01;
 
@@ -205,7 +206,7 @@ export function suggestReplacements(data: AppData, shiftId: string): Suggestions
     // Trainees are extra people, not someone covering a position, so they aren't moved.
     if (o.date !== target.date || !o.employeeId || o.training || o.id === target.id || exclude.has(o.employeeId)) continue;
     const mover = idx.empById.get(o.employeeId);
-    if (!mover || !mover.skills.includes(target.positionId)) continue;
+    if (!mover || !trainedFor(mover, target.positionId, target.templateId)) continue;
     const ev = idx.evaluate(mover, target, 'max', new Set([o.id]));
     if (ev.hard.length || ev.soft.length) continue;
 

@@ -5,6 +5,7 @@ import { INCIDENT_LABEL } from '../domain/history';
 import { CATEGORY_LABEL, suggestAdjustments, suggestReplacements, type Candidate } from '../domain/replacement';
 import { LEAVE_INFO, shiftHours, sortShifts, timeLabel } from '../domain/rules';
 import type { LeaveType, Shift } from '../domain/types';
+import { trainedFor } from '../domain/skills';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { useCan } from '../store/auth';
@@ -618,7 +619,7 @@ function TraineesSection({ shiftId, onOpenShift }: { shiftId: string; onOpenShif
   const candidates = useMemo(() => {
     const probe: Shift = { ...shift, id: '__trainee', employeeId: null, training: { trainerShiftId: shift.id } };
     return data.employees
-      .filter((e) => e.active && !e.skills.includes(shift.positionId) && e.id !== shift.employeeId && !trainees.some((t) => t.employeeId === e.id))
+      .filter((e) => e.active && !trainedFor(e, shift.positionId, shift.templateId) && e.id !== shift.employeeId && !trainees.some((t) => t.employeeId === e.id))
       .map((e) => ({ e, ev: idx.evaluate(e, probe, 'none'), learning: !!e.trainingFor?.includes(shift.positionId) }))
       .sort((a, b) => Number(b.learning) - Number(a.learning) || a.ev.hard.length - b.ev.hard.length || a.e.name.localeCompare(b.e.name));
   }, [data, idx, shift, trainees]);

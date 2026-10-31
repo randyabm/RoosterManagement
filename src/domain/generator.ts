@@ -1,6 +1,7 @@
 import { addDays, inRange, mondayOf, rangeDays, weekdayOf } from './dates';
 import { CONTRACT_RANK, isOk, RosterIndex, shiftHours, weeklyMax, weeklyTarget, leaveBlocksShift, type CapMode } from './rules';
 import type { AppData, ContractType, Employee, ISODate, Shift } from './types';
+import { trainedFor } from './skills';
 import { uid } from './uid';
 
 export interface UnderTarget {
@@ -49,7 +50,7 @@ export function demandFor(data: AppData, date: ISODate) {
 
 /** Can the employee ever do this shift, regardless of the rest of the roster? */
 function staticEligible(data: AppData, emp: Employee, slot: Shift): boolean {
-  if (!emp.active || !emp.skills.includes(slot.positionId)) return false;
+  if (!emp.active || !trainedFor(emp, slot.positionId, slot.templateId)) return false;
   if (!emp.availability[weekdayOf(slot.date)]?.available) return false;
   return !data.leaves.some((l) => l.employeeId === emp.id && leaveBlocksShift(l, slot));
 }
