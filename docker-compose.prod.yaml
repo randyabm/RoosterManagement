@@ -10,7 +10,7 @@ services:
       DATABASE_URL: postgres://roster:${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD}@roster-db:5432/roster
       COOKIE_SECURE: "true"
       TRUST_PROXY: cloudflare
-      SESSION_DAYS: ${SESSION_DAYS:-14}
+      SESSION_DAYS: ${SESSION_DAYS:-90}
       APP_SECRET: ${APP_SECRET:?define APP_SECRET}
       ADMIN_EMAIL: ${ADMIN_EMAIL:?define ADMIN_EMAIL}
       ADMIN_PHONE: ${ADMIN_PHONE:?define ADMIN_PHONE}
