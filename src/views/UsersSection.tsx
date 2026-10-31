@@ -2,6 +2,7 @@ import { KeyRound, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ROLE_INFO, ROLE_LABEL, ROLES } from '../domain/permissions';
+import { formatPhone } from '../domain/phone';
 import type { Employee } from '../domain/types';
 import { useAuth, type Role, type User } from '../store/auth';
 import { useData } from '../store/hooks';
@@ -41,6 +42,17 @@ export function AccountSection() {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Employees sign in with their mobile and a code; the password belongs to staff profiles.
+  if (user.role === 'employee')
+    return (
+      <section className="rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="mb-1 text-sm font-semibold text-slate-900">Your account</h2>
+        <p className="text-xs text-slate-500">
+          {user.name}
+          {user.phone && ` · ${formatPhone(user.phone)}`} — you sign in with your mobile and a code we text you.
+        </p>
+      </section>
+    );
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-5">
       <h2 className="mb-1 text-sm font-semibold text-slate-900">Your account</h2>
@@ -110,7 +122,10 @@ export function UsersSection() {
             <tr key={u.id} className={`border-t border-slate-100 first:border-t-0 ${u.active ? '' : 'opacity-50'}`}>
               <td className="py-2 pr-2">
                 <div className="font-medium text-slate-900">{u.name}</div>
-                <div className="text-xs text-slate-500">{u.email}</div>
+                <div className="text-xs text-slate-500">
+                  {/* Accounts made at a first mobile sign-in have no real email. */}
+                  {u.email.endsWith('@phone.invalid') ? `Mobile sign-in${u.phone ? ` · ${formatPhone(u.phone)}` : ''}` : u.email}
+                </div>
               </td>
               <td className="py-2 pr-2">
                 <select value={u.role} disabled={u.id === me.id} onChange={(e) => patch(u.id, { role: e.target.value })} title={ROLE_INFO[u.role]}>

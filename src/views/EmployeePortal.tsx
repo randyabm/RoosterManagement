@@ -170,7 +170,7 @@ function TellUs({ onUnderstood }: { onUnderstood: (p: Prefill) => void }) {
         <MessageSquareText size={15} /> Can't make it? Just tell us
       </label>
       <div className="flex gap-2">
-        <input className="min-w-0 flex-1" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Estoy enfermo, no puedo ir hoy ni mañana" maxLength={500} />
+        <input className="min-w-0 flex-1" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. I'm sick, I can't come in today or tomorrow" maxLength={500} />
         <Button type="submit" variant="primary" disabled={busy || !text.trim()}>
           {busy ? 'Reading…' : 'Next'}
         </Button>

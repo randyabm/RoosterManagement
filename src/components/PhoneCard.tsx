@@ -1,4 +1,5 @@
 import { Smartphone } from 'lucide-react';
+import { formatPhone } from '../domain/phone';
 import { useState } from 'react';
 import { api } from '../api';
 import { useAuth } from '../store/auth';
@@ -35,7 +36,7 @@ export function PhoneCard() {
       <p className="mb-3 text-xs text-slate-500">A verified number lets you report sick by message in the future, and receive shift offers by SMS.</p>
       {step === 'view' && user.phone ? (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="font-medium text-slate-900">{user.phone}</span>
+          <span className="font-medium text-slate-900">{formatPhone(user.phone)}</span>
           <span className="text-xs text-emerald-600">✓ verified</span>
           <Button size="sm" variant="ghost" onClick={() => setStep('enter')}>
             Change
