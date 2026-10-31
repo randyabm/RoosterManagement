@@ -4,6 +4,8 @@ import type { Command, TimeChange } from '../domain/commands';
 import type { GenerationReport } from '../domain/generator';
 import type { MoveOption } from '../domain/replacement';
 import { emptyData } from '../domain/seed';
+import { useAuth } from './auth';
+import { useNotifications } from './notifications';
 import type {
   DayAvailability,
   AppData,
@@ -77,6 +79,7 @@ interface Actions {
   attachToLeave(leaveId: string, attachments: AttachmentRef[]): Promise<unknown>;
   reportCourseBreak(b: { start: ISODate; end: ISODate; note?: string }): Promise<unknown>;
   requestAvailability(availability: DayAvailability[]): Promise<{ from: ISODate }>;
+  dismissAlert(key: string, undo?: boolean): Promise<unknown>;
   offerShift(shiftId: string, employeeIds: string[]): Promise<unknown>;
   acceptOffer(shiftId: string): Promise<unknown>;
   declineOffer(shiftId: string): Promise<unknown>;
@@ -191,6 +194,7 @@ export const useStore = create<Store>()((set) => {
     attachToLeave: (leaveId, attachments) => run({ type: 'attachToLeave', leaveId, attachments }),
     reportCourseBreak: (b) => run({ type: 'reportCourseBreak', ...b }),
     requestAvailability: (availability) => run({ type: 'requestAvailability', availability }),
+    dismissAlert: (key, undo) => run({ type: 'dismissAlert', key, ...(undo ? { undo } : {}) }),
     offerShift: (shiftId, employeeIds) => run({ type: 'offerShift', shiftId, employeeIds }),
     acceptOffer: (shiftId) => run({ type: 'acceptOffer', shiftId }),
     declineOffer: (shiftId) => run({ type: 'declineOffer', shiftId }),
@@ -201,12 +205,23 @@ export const useStore = create<Store>()((set) => {
   };
 });
 
+/** Staff who get notifications in the app (not viewers or employees). */
+const staffRole = () => ['admin', 'manager', 'supervisor'].includes(useAuth.getState().user?.role ?? '');
+
 /** Live updates: reload when someone else changes the data. Returns a function that stops listening. */
 export function subscribeToChanges(myUserId: string): () => void {
   const es = new EventSource('/api/events');
-  es.onopen = () => void useStore.getState().load().catch(() => undefined);
+  es.onopen = () => {
+    void useStore.getState().load().catch(() => undefined);
+    if (staffRole()) void useNotifications.getState().load().catch(() => undefined);
+  };
   es.onmessage = (e) => {
-    const ev = JSON.parse(e.data) as { revision: number; by: string };
+    const ev = JSON.parse(e.data) as { revision?: number; by?: string; notification?: boolean };
+    if (ev.notification) {
+      if (staffRole()) void useNotifications.getState().load().catch(() => undefined);
+      return;
+    }
+    if (ev.revision == null) return;
     const s = useStore.getState();
     // Our own commands already updated the store from the response.
     if (ev.by === myUserId && s.pending > 0) return;

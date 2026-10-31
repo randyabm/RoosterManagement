@@ -1,5 +1,5 @@
 import { GraduationCap, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { addDays, fmtDay, fmtHours, mondayOf, todayISO } from '../domain/dates';
 import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, shiftHours, weeklyMax, weeklyTarget } from '../domain/rules';
 import { describeAvailability } from '../domain/availability';
@@ -16,6 +16,7 @@ import { Badge, Button, ContractBadge, Empty, Field, Modal, PageHeader } from '.
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { useCan } from '../store/auth';
+import { useUi } from '../store/ui';
 
 /** Lowercase without accents, so "jose" finds "José". */
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -45,6 +46,14 @@ export function EmployeesView() {
   const idx = useIndex(data);
   const [editing, setEditing] = useState<Employee | null>(null);
   const [filter, setFilter] = useState<ContractType | 'all'>('all');
+  // Opened from a notification: show that person's form.
+  const focus = useUi((u) => u.focusEmployee);
+  useEffect(() => {
+    if (!focus) return;
+    const emp = data.employees.find((x) => x.id === focus);
+    if (emp) setEditing(structuredClone(emp));
+    useUi.setState({ focusEmployee: null });
+  }, [focus, data.employees]);
   const [query, setQuery] = useState('');
   const q = fold(query.trim());
   const digits = query.replace(/\D/g, '');

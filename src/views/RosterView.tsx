@@ -4,7 +4,7 @@ import { STUDENT_LIMIT } from '../domain/student';
 import { addDays, fmtDay, fmtHours, fmtShort, inRange, periodStartFor, rangeDays, todayISO } from '../domain/dates';
 import type { GenerationReport } from '../domain/generator';
 import { latestVersion } from '../domain/history';
-import { ISSUE_LABEL, findIssues, type Issue } from '../domain/issues';
+import { ISSUE_LABEL, findIssues, issueKey, sortIssues, type Issue } from '../domain/issues';
 import { RosterIndex, isOk, shiftHours, timeLabel } from '../domain/rules';
 import type { ISODate } from '../domain/types';
 import { trainedFor } from '../domain/skills';
@@ -48,7 +48,8 @@ export function RosterView() {
   const allDays = rangeDays(periodStart, periodDays);
   const days = range === 'all' ? allDays : range === 'week1' ? allDays.slice(0, 7) : allDays.slice(7, 14);
   const periodShifts = data.shifts.filter((s) => inRange(s.date, periodStart, periodEnd));
-  const issues = useMemo(() => findIssues(data, periodStart), [data, periodStart]);
+  // Alerts marked as fine and kinds turned off in Settings don't count.
+  const { active: issues, dismissed } = useMemo(() => sortIssues(data, findIssues(data, periodStart)), [data, periodStart]);
   const conflicts = useMemo(() => new Set(issues.filter((i) => i.kind !== 'uncovered' && i.shiftId).map((i) => i.shiftId!)), [issues]);
   const vacant = periodShifts.filter((s) => !s.employeeId && !s.tempWorker);
   const hours = periodShifts.reduce((a, s) => a + shiftHours(s), 0);
@@ -227,7 +228,7 @@ export function RosterView() {
 
         <details className="rounded-xl border border-slate-200 bg-white xl:hidden">
           <summary className="cursor-pointer px-3 py-2.5 text-sm font-semibold text-slate-900">Alerts ({issues.length})</summary>
-          <AlertList issues={issues} onOpenShift={setOpenShift} />
+          <AlertList issues={issues} dismissed={dismissed} onOpenShift={setOpenShift} />
         </details>
       </div>
 
@@ -248,7 +249,7 @@ export function RosterView() {
               issues.length > 0 && <span className={`text-[10px] font-bold ${issues.some((i) => i.severity === 'high') ? 'text-red-600' : 'text-slate-500'}`}>{issues.length}</span>
             )}
           </button>
-          {alertsOpen && <AlertList issues={issues} onOpenShift={setOpenShift} />}
+          {alertsOpen && <AlertList issues={issues} dismissed={dismissed} onOpenShift={setOpenShift} />}
         </div>
       </aside>
 
@@ -353,11 +354,14 @@ function Legend() {
   );
 }
 
-function AlertList({ issues, onOpenShift }: { issues: Issue[]; onOpenShift: (id: string) => void }) {
-  if (!issues.length) return <p className="p-4 text-sm text-emerald-600">Everything covered, no conflicts ✓</p>;
+function AlertList({ issues, dismissed, onOpenShift }: { issues: Issue[]; dismissed: { issue: Issue; by?: string; at: string }[]; onOpenShift: (id: string) => void }) {
+  const can = useCan();
+  const [showDismissed, setShowDismissed] = useState(false);
+  const canDismiss = can('dismissAlert');
   const groups = Object.keys(ISSUE_LABEL) as Issue['kind'][];
   return (
     <div className="max-h-[75vh] overflow-y-auto p-2">
+      {!issues.length && <p className="p-2 text-sm text-emerald-600">Everything covered, no conflicts ✓</p>}
       {groups.map((k) => {
         const list = issues.filter((i) => i.kind === k);
         if (!list.length) return null;
@@ -366,20 +370,54 @@ function AlertList({ issues, onOpenShift }: { issues: Issue[]; onOpenShift: (id:
             <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               {ISSUE_LABEL[k]} · {list.length}
             </div>
-            {list.map((i, n) => (
-              <button
-                key={n}
-                disabled={!i.shiftId}
-                onClick={() => i.shiftId && onOpenShift(i.shiftId)}
-                className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-default disabled:hover:bg-transparent"
-              >
-                <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${i.severity === 'high' ? 'bg-red-500' : i.severity === 'medium' ? 'bg-amber-500' : 'bg-slate-300'}`} />
-                <span>{i.text}</span>
-              </button>
+            {list.map((i) => (
+              <div key={issueKey(i)} className="group flex items-start gap-1 rounded-md hover:bg-slate-50">
+                <button
+                  disabled={!i.shiftId}
+                  onClick={() => i.shiftId && onOpenShift(i.shiftId)}
+                  className="flex min-w-0 flex-1 items-start gap-2 px-2 py-1.5 text-left text-xs text-slate-700 disabled:cursor-default"
+                >
+                  <span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${i.severity === 'high' ? 'bg-red-500' : i.severity === 'medium' ? 'bg-amber-500' : 'bg-slate-300'}`} />
+                  <span>{i.text}</span>
+                </button>
+                {canDismiss && (
+                  <button
+                    onClick={() => void useStore.getState().dismissAlert(issueKey(i))}
+                    className="shrink-0 rounded px-1.5 py-1 text-[11px] font-medium text-slate-500 hover:bg-emerald-50 hover:text-emerald-700"
+                    title="Mark as fine: it stops showing until something changes"
+                  >
+                    It&apos;s fine
+                  </button>
+                )}
+              </div>
             ))}
           </div>
         );
       })}
+      {dismissed.length > 0 && (
+        <div className="mt-1 border-t border-slate-100 pt-1">
+          <button className="px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-800" onClick={() => setShowDismissed((v) => !v)}>
+            {showDismissed ? 'Hide' : 'Show'} {dismissed.length} marked as fine
+          </button>
+          {showDismissed &&
+            dismissed.map(({ issue: i, by, at }) => (
+              <div key={issueKey(i)} className="flex items-start gap-1 px-2 py-1 text-xs text-slate-400">
+                <span className="min-w-0 flex-1">
+                  {i.text}
+                  <span className="block text-[11px]">
+                    {by ? `${by} · ` : ''}
+                    {fmtDay(at.slice(0, 10))}
+                  </span>
+                </span>
+                {canDismiss && (
+                  <button className="shrink-0 text-[11px] font-medium text-blue-600 hover:underline" onClick={() => void useStore.getState().dismissAlert(issueKey(i), true)}>
+                    Restore
+                  </button>
+                )}
+              </div>
+            ))}
+        </div>
+      )}
     </div>
   );
 }

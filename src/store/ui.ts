@@ -15,6 +15,8 @@ interface Ui {
   sheetDetail: SheetDetail;
   /** Left navigation shrunk to icons only. */
   navCollapsed: boolean;
+  /** An employee to open in the Employees page (e.g. from a notification). */
+  focusEmployee: string | null;
   setView(v: View): void;
   setPeriod(p: ISODate | null): void;
   setRosterMode(m: RosterMode): void;
@@ -29,6 +31,7 @@ export const useUi = create<Ui>()((set) => ({
   rosterMode: 'sheet',
   sheetDetail: 'compact',
   navCollapsed: false,
+  focusEmployee: null,
   setView: (view) => set({ view }),
   setPeriod: (periodStart) => set({ periodStart }),
   setRosterMode: (rosterMode) => set({ rosterMode }),

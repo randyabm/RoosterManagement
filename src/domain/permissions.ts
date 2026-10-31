@@ -56,6 +56,7 @@ const SUPERVISOR_COMMANDS: CommandType[] = [
   'reportSick',
   'attachToLeave',
   'offerShift',
+  'dismissAlert',
 ];
 
 const EMPLOYEE_COMMANDS: CommandType[] = ['reportSick', 'attachToLeave', 'acceptOffer', 'declineOffer', 'reportCourseBreak', 'requestAvailability'];

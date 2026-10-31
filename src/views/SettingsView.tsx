@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { weekdayOf } from '../domain/dates';
 import { portalSettings, type PortalSettings } from '../domain/portal';
+import { ISSUE_LABEL, type IssueKind } from '../domain/issues';
 import { businessTimeZone } from '../domain/reminders';
 import { CONTRACT_LABEL } from '../domain/rules';
 import type { AppData, ContractRule, ContractType } from '../domain/types';
@@ -155,6 +156,8 @@ export function SettingsView() {
 
       <PortalSection />
 
+      <AlertsSection />
+
       </fieldset>
       )}
 
@@ -273,6 +276,36 @@ function PortalSection() {
             </select>
           </Field>
         </div>
+      </div>
+    </section>
+  );
+}
+
+/** Which kinds of roster alerts show up; anyone who handles the roster can still mark single alerts as fine. */
+function AlertsSection() {
+  const settings = useData().settings;
+  const off = new Set(settings.disabledAlerts ?? []);
+  const kinds = Object.keys(ISSUE_LABEL) as IssueKind[];
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-5">
+      <h2 className="mb-1 text-sm font-semibold text-slate-900">Roster alerts</h2>
+      <p className="mb-4 text-xs text-slate-500">Turn off the kinds of alert you don&apos;t need. Single alerts can also be marked as fine from the roster.</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        {kinds.map((k) => (
+          <label key={k} className="flex items-center gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              checked={!off.has(k)}
+              onChange={(e) => {
+                const next = new Set(off);
+                if (e.target.checked) next.delete(k);
+                else next.add(k);
+                void useStore.getState().setSettings({ disabledAlerts: [...next] });
+              }}
+            />
+            {ISSUE_LABEL[k]}
+          </label>
+        ))}
       </div>
     </section>
   );

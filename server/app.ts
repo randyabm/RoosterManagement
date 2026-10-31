@@ -16,6 +16,7 @@ import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiC
 import { interpretAbsence, providerInfo, tryInterpret } from './interpret';
 import { pollSms, receiveSms, sendAndStore, type Incoming } from './inbox';
 import { runReminders } from './reminders';
+import { markRead, notificationsOf, onStaffNotification, saveStaffNotification } from './staffNotifications';
 import { notificationsFor } from './notify';
 import { PhoneError, checkCode, confirmVerification, maskPhone, normalizePhone, sendCode, sendSmsTo, startVerification } from './phone';
 import { saveSubscription, sendPush, vapidKeys } from './push';
@@ -468,6 +469,8 @@ export async function buildApp(opts: AppOptions) {
     if (!row?.employee_id) return reply.code(404).send({ error: 'Calendar not found' });
     const { data, shifts } = await calendarShifts(row.employee_id, addDays(todayISO(), -60));
     if (!portalSettings(data.settings).calendar) return reply.code(404).send({ error: 'Calendar not found' });
+    // Calendar apps fetch on their own schedule; this shows when they did and what they got.
+    req.log.info({ events: shifts.length, agent: req.headers['user-agent'] }, 'calendar feed served');
     return sendCalendar(reply, shiftsCalendar(data, shifts, `My shifts · ${data.settings.businessName}`), 'shifts.ics');
   });
 
@@ -489,6 +492,7 @@ export async function buildApp(opts: AppOptions) {
     // Notifications go out after the change is saved, without holding up the response.
     for (const n of out.notifications) {
       void sendPush(db, n.to, n.message);
+      if (n.kind) void saveStaffNotification(db, n.to, n.message, n.kind, n.link).catch((e) => app.log.warn(`Saving a notification failed: ${(e as Error).message}`));
       if (n.sms) void sendSmsTo(db, n.to, n.sms);
     }
     const { notifications: _, ...response } = out;
@@ -754,6 +758,16 @@ export async function buildApp(opts: AppOptions) {
       return reply.code(502).send({ error: `The SMS could not be sent: ${(e as Error).message}` });
     }
     hub.broadcast({ sms: true });
+    return { ok: true };
+  });
+
+  // Open browsers fetch new notifications as soon as one is saved.
+  const stopNotifications = onStaffNotification(() => hub.broadcast({ notification: true }));
+  app.addHook('onClose', async () => void stopNotifications());
+
+  app.get('/api/notifications', { preHandler: requireStaff }, async (req) => notificationsOf(db, req.user!));
+  app.post<{ Body: { ids?: string[] } }>('/api/notifications/read', { preHandler: requireStaff }, async (req) => {
+    await markRead(db, req.user!, Array.isArray(req.body?.ids) ? req.body.ids : undefined);
     return { ok: true };
   });
 

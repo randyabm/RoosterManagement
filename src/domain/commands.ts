@@ -71,6 +71,7 @@ export type Command =
   | { type: 'reportSick'; employeeId?: string; from: ISODate; to: ISODate; note?: string; attachments?: AttachmentRef[] }
   | { type: 'reportCourseBreak'; employeeId?: string; start: ISODate; end: ISODate; note?: string }
   | { type: 'requestAvailability'; employeeId?: string; availability: DayAvailability[] }
+  | { type: 'dismissAlert'; key: string; undo?: boolean }
   /** Adds supporting documents (e.g. a medical certificate) to a leave record. */
   | { type: 'attachToLeave'; leaveId: string; attachments: AttachmentRef[] }
   /** Offers a vacant shift to employees through the app (they get a notification). */
@@ -520,6 +521,13 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
       const brk: CourseBreak = { start: cmd.start, end: cmd.end, note: cmd.note?.trim().slice(0, 100) || undefined, ...(ctx.employeeId ? { reportedBy: ctx.user ?? emp.name, reportedAt: now } : {}) };
       const updated = withStudent({ ...emp, student: { ...emp.student, breaks: [...emp.student.breaks, brk] } });
       return done({ employees: upsert(s.employees, updated) }, brk);
+    }
+    case 'dismissAlert': {
+      // Kept for 120 days: by then the period is long past.
+      const cutoff = new Date(Date.parse(now) - 120 * 86_400_000).toISOString();
+      const kept = (s.settings.dismissedAlerts ?? []).filter((d) => d.key !== cmd.key && d.at > cutoff);
+      const dismissedAlerts = cmd.undo ? kept : [...kept, { key: String(cmd.key).slice(0, 500), by: ctx.user, at: now }];
+      return done({ settings: { ...s.settings, dismissedAlerts } });
     }
     case 'requestAvailability': {
       // Employees set their own availability; it starts with the first period that has no roster yet.

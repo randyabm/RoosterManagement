@@ -220,6 +220,12 @@ export interface ContractRule {
   maxOvertimeWeek: number;
 }
 
+export interface DismissedAlert {
+  key: string;
+  by?: string;
+  at: string;
+}
+
 export interface Settings {
   businessName: string;
   /** Any Monday that starts a roster period. Periods repeat every `periodDays`. */
@@ -235,6 +241,10 @@ export interface Settings {
   /** Sick leave of this many days or more needs a medical certificate (0 = never required). */
   sickCertificateDays: number;
   contractRules: Record<ContractType, ContractRule>;
+  /** Alert kinds admins turned off (see domain/issues.ts). */
+  disabledAlerts?: string[];
+  /** Alerts someone marked as fine; they come back when the alert's details change. */
+  dismissedAlerts?: DismissedAlert[];
   /** IANA time zone of the business (e.g. Australia/Sydney), for things that happen at a set time. */
   timeZone?: string;
   /** What employees see in their portal (defaults when missing). */

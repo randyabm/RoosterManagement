@@ -560,6 +560,26 @@ describe.skipIf(!url)('API', () => {
     expect(await runReminders(db, new Date(`${addDays(day, -1)}T10:00:00+11:00`), true)).toBe(0);
   });
 
+  it('keeps staff notifications for the bell, by role, with read state', async () => {
+    const days = [0, 1, 2, 3, 4, 5, 6].map(() => ({ available: true }));
+    expect((await command('employee', { type: 'requestAvailability', availability: days })).status).toBe(200);
+    // Saved after the response: give it a moment.
+    await new Promise((r) => setTimeout(r, 100));
+    const mine = (await call('GET', '/api/notifications', 'admin')).body as { id: string; kind: string; read: boolean; link: { view: string } }[];
+    const n = mine.find((x) => x.kind === 'availability')!;
+    expect(n).toMatchObject({ read: false, link: { view: 'employees' } });
+    // Availability changes are for admins and managers, not supervisors; employees have no bell.
+    expect(((await call('GET', '/api/notifications', 'supervisor')).body as { id: string }[]).some((x) => x.id === n.id)).toBe(false);
+    expect((await call('GET', '/api/notifications', 'employee')).status).toBe(403);
+
+    expect((await call('POST', '/api/notifications/read', 'admin', { ids: [n.id] })).status).toBe(200);
+    expect(((await call('GET', '/api/notifications', 'admin')).body as { id: string; read: boolean }[]).find((x) => x.id === n.id)!.read).toBe(true);
+    // Read is per person.
+    expect(((await call('GET', '/api/notifications', 'manager')).body as { id: string; read: boolean }[]).find((x) => x.id === n.id)!.read).toBe(false);
+    await call('POST', '/api/notifications/read', 'manager', {});
+    expect(((await call('GET', '/api/notifications', 'manager')).body as { read: boolean }[]).every((x) => x.read)).toBe(true);
+  });
+
   it('locks sign-in after repeated wrong passwords', async () => {
     const attempt = (password: string) => call('POST', '/api/auth/login', undefined, { email: 'mia@example.test', password });
     for (let i = 0; i < 5; i++) expect((await attempt('wrong-password')).status).toBe(401);

@@ -5,14 +5,20 @@ import { LEAVE_INFO } from '../src/domain/rules';
 import type { AppData, CourseBreak, ISODate, Shift } from '../src/domain/types';
 import type { User } from './auth';
 import type { Audience, PushMessage } from './push';
+import type { NotificationKind, NotificationLink } from './staffNotifications';
 
 const STAFF: Audience['roles'] = ['admin', 'manager', 'supervisor'];
 
-/** A push notification; with `sms`, people in the audience with a verified mobile also get that text by SMS. */
+/**
+ * A push notification; with `sms`, people in the audience with a verified mobile also get that text by SMS.
+ * Staff notifications with a `kind` are also kept for the bell in the app.
+ */
 export interface Notification {
   to: Audience;
   message: PushMessage;
   sms?: string;
+  kind?: NotificationKind;
+  link?: NotificationLink;
 }
 
 /**
@@ -25,7 +31,7 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
   const position = (x: Shift) => after.positions.find((p) => p.id === x.positionId)?.name ?? 'Shift';
   const where = (x: Shift) => `${position(x)} · ${fmtDay(x.date)} ${x.start}–${x.end}`;
   const shiftBefore = (id: string) => before.shifts.find((x) => x.id === id);
-  const staff = (message: PushMessage) => ({ to: { roles: STAFF, except: user.id }, message });
+  const staff = (message: PushMessage, kind: NotificationKind, link?: NotificationLink): Notification => ({ to: { roles: STAFF, except: user.id }, message, kind, link });
 
   switch (command.type) {
     case 'reportSick': {
@@ -39,7 +45,7 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
           body: r.vacated.length ? `${r.vacated.length} shift${r.vacated.length === 1 ? '' : 's'} to cover` : 'No shifts affected',
           url: '/',
           tag: `absence-${leave.id}`,
-        }),
+        }, 'sick', { view: 'roster', date: leave.start }),
       ];
     }
     case 'requestAvailability': {
@@ -54,6 +60,8 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
             url: '/',
             tag: `availability-${emp?.id}`,
           },
+          kind: 'availability',
+          link: { view: 'employees', employeeId: emp?.id },
         },
       ];
     }
@@ -66,7 +74,7 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
           body: `${fmtDay(b.start)} → ${fmtDay(b.end)}${b.note ? ` (${b.note})` : ''}: no student visa limit on those days`,
           url: '/',
           tag: `break-${emp?.id}-${b.start}`,
-        }),
+        }, 'course_break', { view: 'employees', employeeId: emp?.id }),
       ];
     }
     case 'reportAbsence': {
@@ -79,13 +87,13 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
           body: `${vacated.length} shift${vacated.length === 1 ? '' : 's'} to cover, from ${where(x)}`,
           url: '/',
           tag: `absence-${x.id}`,
-        }),
+        }, 'absence', { view: 'roster', date: x.date }),
       ];
     }
     case 'reportNoShow': {
       const x = shiftBefore(command.shiftId);
       if (!x?.employeeId) return [];
-      return [staff({ title: `No-show: ${name(x.employeeId)}`, body: `${where(x)} needs cover`, url: '/', tag: `noshow-${x.id}` })];
+      return [staff({ title: `No-show: ${name(x.employeeId)}`, body: `${where(x)} needs cover`, url: '/', tag: `noshow-${x.id}` }, 'no_show', { view: 'roster', date: x.date })];
     }
     case 'offerShift': {
       const x = after.shifts.find((s) => s.id === command.shiftId);
@@ -101,7 +109,7 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
     case 'acceptOffer': {
       const x = after.shifts.find((s) => s.id === command.shiftId);
       if (!x) return [];
-      return [staff({ title: `${name(x.employeeId)} took the offered shift`, body: where(x), url: '/', tag: `offer-${x.id}` })];
+      return [staff({ title: `${name(x.employeeId)} took the offered shift`, body: where(x), url: '/', tag: `offer-${x.id}` }, 'offer_taken', { view: 'roster', date: x.date })];
     }
     case 'assign':
     case 'applyMove': {

@@ -1,11 +1,12 @@
 import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LogOut, Repeat2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
 import { useEffect, useMemo, type ComponentType } from 'react';
 import { periodStartFor, todayISO } from './domain/dates';
-import { findIssues } from './domain/issues';
+import { findIssues, sortIssues } from './domain/issues';
 import { profilesOf, useAuth, type User } from './store/auth';
 import { useData } from './store/hooks';
 import { subscribeToChanges, useStore } from './store/useStore';
 import { AuthScreen } from './views/AuthScreen';
+import { NotificationBell, NotificationToast } from './components/Notifications';
 import { useUi, type View } from './store/ui';
 import { EmployeePortal } from './views/EmployeePortal';
 import { HistoryView } from './views/HistoryView';
@@ -70,7 +71,7 @@ function Shell({ user }: { user: User }) {
   const data = useData();
   const uncovered = useMemo(() => {
     const ps = periodStartFor(todayISO(), data.settings.periodAnchor, data.settings.periodDays);
-    return findIssues(data, ps).filter((i) => i.severity === 'high').length;
+    return sortIssues(data, findIssues(data, ps)).active.filter((i) => i.severity === 'high').length;
   }, [data]);
 
   return (
@@ -83,6 +84,7 @@ function Shell({ user }: { user: User }) {
             <div className="truncate text-[11px] text-slate-500">{data.settings.businessName}</div>
           </div>
         </div>
+        {user.role !== 'viewer' && <NotificationBell wide={wide('md:inline')} />}
         <div className="flex flex-1 flex-col gap-0.5 px-2">
           {nav.map(({ id, label, icon: Icon }) => (
             <button
@@ -136,6 +138,7 @@ function Shell({ user }: { user: User }) {
       <main className="min-w-0 flex-1 p-4 md:p-6">
         {user.role === 'viewer' && <p className="mb-4 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">You have read-only access.</p>}
         <ErrorBanner />
+        <NotificationToast />
         {view === 'roster' && <RosterView />}
         {view === 'planning' && <PlanningView />}
         {view === 'log' && <LogView />}

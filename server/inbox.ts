@@ -8,6 +8,7 @@ import type { Db } from './db';
 import { interpretAbsence } from './interpret';
 import { normalizePhone } from './phone';
 import { sendPush, type Audience } from './push';
+import { saveStaffNotification } from './staffNotifications';
 import { smsGateway, smsGatewayConfigured, type SmsMessage } from './smsGateway';
 
 const STAFF: Audience['roles'] = ['admin', 'manager', 'supervisor'];
@@ -111,7 +112,11 @@ export async function receiveSms({ db, run }: InboxDeps, msg: Incoming): Promise
   if (!inserted.rowCount) return false;
   const setStatus = (status: string, data?: SickData) => db.query('UPDATE sms_messages SET status = $2, data = coalesce($3, data) WHERE id = $1', [msg.id, status, data ? JSON.stringify(data) : null]);
   const reply = (body: string) => sendAndStore(db, phone, body, { userId: sender?.id });
-  const tellStaff = (title: string) => sendPush(db, { roles: STAFF }, { title, body: text.slice(0, 140), url: '/', tag: `sms-${phone}` });
+  const tellStaff = async (title: string) => {
+    const message = { title, body: text.slice(0, 140), url: '/', tag: `sms-${phone}` };
+    await saveStaffNotification(db, { roles: STAFF }, message, 'sms', { view: 'messages' });
+    return sendPush(db, { roles: STAFF }, message);
+  };
 
   if (!sender) {
     await setStatus('unknown_sender');

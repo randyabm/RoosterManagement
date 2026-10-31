@@ -16,7 +16,8 @@ export function visibleTo(data: AppData, employeeId: string | null, today: ISODa
   const mine = (id: string | null | undefined) => !!employeeId && id === employeeId;
   const from = portalWindowStart(data, today);
   return {
-    settings: data.settings,
+    // Staff housekeeping (who dismissed which alert) stays with staff.
+    settings: { ...data.settings, dismissedAlerts: undefined },
     positions: data.positions,
     holidays: data.holidays,
     employees: data.employees.filter((e) => mine(e.id)),

@@ -165,3 +165,21 @@ export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
   const order = { high: 0, medium: 1, low: 2 };
   return issues.sort((a, b) => order[a.severity] - order[b.severity]);
 }
+
+/** Identifies an alert by what it says: if the details change (hours, person, day) it is a new alert. */
+export const issueKey = (i: Issue) => `${i.kind}|${i.shiftId ?? ''}|${i.employeeId ?? ''}|${i.date ?? ''}|${i.text}`;
+
+/** Splits alerts into those to show and those someone marked as fine; turned-off kinds are left out. */
+export function sortIssues(data: AppData, issues: Issue[]): { active: Issue[]; dismissed: { issue: Issue; by?: string; at: string }[] } {
+  const off = new Set(data.settings.disabledAlerts ?? []);
+  const marks = new Map((data.settings.dismissedAlerts ?? []).map((d) => [d.key, d]));
+  const active: Issue[] = [];
+  const dismissed: { issue: Issue; by?: string; at: string }[] = [];
+  for (const i of issues) {
+    if (off.has(i.kind)) continue;
+    const mark = marks.get(issueKey(i));
+    if (mark) dismissed.push({ issue: i, by: mark.by, at: mark.at });
+    else active.push(i);
+  }
+  return { active, dismissed };
+}
