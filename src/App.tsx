@@ -78,7 +78,7 @@ function Shell({ user }: { user: User }) {
 
   return (
     <div className="flex min-h-full">
-      <nav className={`sticky top-0 z-[35] flex h-screen w-16 shrink-0 flex-col border-r border-slate-200 bg-white ${collapsed ? '' : 'md:w-56'}`}>
+      <nav className={`sticky top-0 z-[35] flex h-dvh w-16 shrink-0 flex-col border-r border-slate-200 bg-white ${collapsed ? '' : 'md:w-56'}`}>
         <div className="flex items-center gap-2 px-4 py-4">
           <CalendarClock className="shrink-0 text-blue-600" size={22} />
           <div className={`min-w-0 ${wide('md:block')}`}>
@@ -87,7 +87,8 @@ function Shell({ user }: { user: User }) {
           </div>
         </div>
         {user.role !== 'viewer' && <NotificationBell wide={wide('md:inline')} />}
-        <div className="flex flex-1 flex-col gap-0.5 px-2">
+        {/* The pages scroll on their own when the screen is short (a phone on its side). */}
+        <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2">
           {nav.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
