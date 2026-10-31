@@ -8,15 +8,13 @@ import { shiftHours, sortShifts, weeklyMax, weeklyTarget } from '../../domain/ru
 import { studying, studyLimit } from '../../domain/student';
 import type { AppData, Employee, ISODate, Position, Shift } from '../../domain/types';
 import { Badge, Button, Empty } from '../../components/ui';
-import { googleCalendarUrl } from '../../domain/calendar';
 import { shiftCode } from '../roster/SheetGrid';
 import { holidayOn } from '../roster/shared';
 
 const nowHM = () => new Date().toTimeString().slice(0, 5);
 const daysFrom = (from: ISODate, n: number) => Array.from({ length: n }, (_, i) => addDays(from, i));
-/** Android's Google Calendar app can't open .ics files, so Android gets Google Calendar links instead. */
+/** On Android, subscribing goes through Google Calendar. */
 const android = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
-const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** An employee's shifts, one roster period at a time, with what admins chose to show. */
 export function MyShifts({ data, me }: { data: AppData; me: Employee }) {
@@ -47,11 +45,8 @@ export function MyShifts({ data, me }: { data: AppData; me: Employee }) {
   const shifts = sortShifts(isOld ? (Array.isArray(loaded) ? loaded : []) : mine.filter((s) => s.date >= period && s.date <= end));
   const canPrev = cfg.allowOlder || addDays(period, -days) >= windowStart;
   const canNext = period < last;
-  // One shift: Google Calendar on Android, a calendar file (served, so phones offer to add it) elsewhere.
-  const addShift = (s: Shift) => {
-    if (android) window.open(googleCalendarUrl(data, s, timeZone()), '_blank');
-    else window.location.href = `/api/me/calendar.ics?shift=${encodeURIComponent(s.id)}`;
-  };
+  // A calendar file served by the server: phones offer to add the events to their calendar.
+  const addShift = (s: Shift) => (window.location.href = `/api/me/calendar.ics?shift=${encodeURIComponent(s.id)}`);
 
   // Periods shown as dots: the window they carry, plus the upcoming ones.
   const dots: ISODate[] = [];
@@ -114,7 +109,7 @@ export function MyShifts({ data, me }: { data: AppData; me: Employee }) {
       ) : (
         <>
           <ShiftList data={data} shifts={shifts} today={today} pos={pos} />
-          {cfg.calendar && !android && shifts.some((s) => s.date >= today) && (
+          {cfg.calendar && shifts.some((s) => s.date >= today) && (
             <Button className="w-full" onClick={() => (window.location.href = `/api/me/calendar.ics?from=${period > today ? period : today}&to=${end}`)}>
               <CalendarPlus size={15} /> Add this period to my calendar
             </Button>
@@ -259,21 +254,25 @@ function ShiftList({ data, shifts, today, pos }: { data: AppData; shifts: Shift[
  * (new rosters, changes, cancelled shifts). Google Calendar refreshes it every few hours.
  */
 function CalendarSync() {
-  const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
-  const link = async (reset = false) => (await api<{ url: string }>('/api/me/calendar-link', { reset })).url;
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setMsg(null);
+  // Fetched up front: copying to the clipboard has to happen right in the tap.
+  useEffect(() => {
+    api<{ url: string }>('/api/me/calendar-link', {}).then(
+      (r) => setUrl(r.url),
+      (e) => setMsg((e as Error).message),
+    );
+  }, []);
+  const copy = async () => {
+    if (!url) return false;
     try {
-      await fn();
-    } catch (e) {
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(false);
+      await navigator.clipboard.writeText(url);
+      return true;
+    } catch {
+      setMsg(`Copy this link: ${url}`);
+      return false;
     }
   };
-  const webcal = (url: string) => url.replace(/^https?:/, 'webcal:');
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
       <div className="flex items-start gap-3">
@@ -284,34 +283,38 @@ function CalendarSync() {
         </div>
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              const url = await link();
-              window.location.href = android ? `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal(url))}` : webcal(url);
-            })
-          }
-        >
-          <CalendarPlus size={14} /> {android ? 'Add to Google Calendar' : 'Subscribe in my calendar'}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              await navigator.clipboard.writeText(await link());
-              setMsg('Link copied. Keep it private: anyone with it can see your shifts.');
-            })
-          }
-        >
+        {android ? (
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!url}
+            onClick={async () => {
+              // Google only fetches calendars added on its "From URL" page: the link is copied to paste there.
+              // Copy first, while this page still has the focus; the tap still allows opening a tab right after.
+              if (!(await copy())) return;
+              setMsg('Link copied. In Google Calendar, paste it under "URL of calendar" and tap "Add calendar".');
+              const page = 'https://calendar.google.com/calendar/u/0/r/settings/addbyurl';
+              if (!window.open(page, '_blank')) window.location.href = page;
+            }}
+          >
+            <CalendarPlus size={14} /> Add to Google Calendar
+          </Button>
+        ) : (
+          <Button size="sm" variant="primary" disabled={!url} onClick={() => url && (window.location.href = url.replace(/^https?:/, 'webcal:'))}>
+            <CalendarPlus size={14} /> Subscribe in my calendar
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" disabled={!url} onClick={() => void copy().then((ok) => ok && setMsg('Link copied. Keep it private: anyone with it can see your shifts.'))}>
           <Copy size={14} /> Copy link
         </Button>
       </div>
-      {msg && <p className="mt-2 text-xs text-slate-600">{msg}</p>}
+      {android && (
+        <p className="mt-2 text-[11px] text-slate-500">
+          Opens Google Calendar&apos;s &quot;From URL&quot; page: paste the link there. New shifts can take a few hours to show up in Google. To add them right now, use &quot;Add this period to
+          my calendar&quot;.
+        </p>
+      )}
+      {msg && <p className="mt-2 text-xs text-slate-700">{msg}</p>}
     </div>
   );
 }

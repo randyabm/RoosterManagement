@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { googleCalendarUrl, shiftsCalendar } from './calendar';
+import { shiftsCalendar } from './calendar';
 import { demoData } from './seed';
 import type { AppData, Shift } from './types';
 
@@ -23,14 +23,5 @@ describe('calendar', () => {
     const ics = shiftsCalendar(data(), [shift({ start: '22:00', end: '02:00', note: 'x'.repeat(200) })]);
     expect(ics).toContain('DTEND:20261103T020000');
     for (const line of ics.split('\r\n')) expect(new TextEncoder().encode(line).length).toBeLessThanOrEqual(75);
-  });
-
-  it('builds a Google Calendar link with the shift filled in', () => {
-    const url = new URL(googleCalendarUrl(data(), shift({}), 'Australia/Sydney'));
-    expect(url.host).toBe('calendar.google.com');
-    expect(url.searchParams.get('action')).toBe('TEMPLATE');
-    expect(url.searchParams.get('dates')).toBe('20261102T070000/20261102T120000');
-    expect(url.searchParams.get('text')).toBe('Front of House');
-    expect(url.searchParams.get('ctz')).toBe('Australia/Sydney');
   });
 });

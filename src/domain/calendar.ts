@@ -68,17 +68,3 @@ export function shiftsCalendar(data: AppData, shifts: Shift[], name = `${data.se
   lines.push('END:VCALENDAR');
   return lines.map(fold).join('\r\n') + '\r\n';
 }
-
-/** Opens Google Calendar with the shift filled in (works in the Android app and on the web). */
-export function googleCalendarUrl(data: AppData, s: Shift, timeZone?: string): string {
-  const { title, details } = shiftTitle(data, s);
-  const q = new URLSearchParams({
-    action: 'TEMPLATE',
-    text: title,
-    dates: `${stamp(s.date, s.start)}/${stamp(endDate(s), s.end)}`,
-    details,
-    location: data.settings.businessName,
-    ...(timeZone ? { ctz: timeZone } : {}),
-  });
-  return `https://calendar.google.com/calendar/render?${q}`;
-}
