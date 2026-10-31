@@ -9,14 +9,15 @@ import { addDays, todayISO } from '../src/domain/dates';
 import { periodEnd, periodOf } from '../src/domain/history';
 import { portalSettings } from '../src/domain/portal';
 import { uid } from '../src/domain/uid';
-import { ROLES, USER_COLUMNS, asProfile, createSession, hashPassword, newToken, userForToken, verifyPassword, type Role, type User } from './auth';
+import { ROLES, USER_COLUMNS, createSession, hashPassword, newToken, userForToken, verifyPassword, type Role, type User } from './auth';
 import { tx, type Db } from './db';
 import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch } from './repo';
 import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
 import { interpretAbsence, providerInfo, tryInterpret } from './interpret';
 import { pollSms, receiveSms, sendAndStore, type Incoming } from './inbox';
 import { runReminders } from './reminders';
-import { markRead, notificationsOf, onStaffNotification, saveStaffNotification } from './staffNotifications';
+import { markRead, notificationsOf, onStaffNotification, releaseHeldNotifications, saveStaffNotification } from './staffNotifications';
+import { syncSupervisorRoles } from './roles';
 import { notificationsFor } from './notify';
 import { PhoneError, checkCode, confirmVerification, maskPhone, normalizePhone, sendCode, sendSmsTo, startVerification } from './phone';
 import { saveSubscription, sendPush, vapidKeys } from './push';
@@ -32,6 +33,8 @@ export interface AppOptions {
   smsPollSeconds?: number;
   /** Check every minute for evening shift reminders to send (off in tests). */
   reminders?: boolean;
+  /** Email and password sign-in. Off: everyone signs in with their mobile and a code (tests turn it on to make sessions). */
+  passwordLogin?: boolean;
 }
 
 const COOKIE = 'sid';
@@ -125,6 +128,11 @@ export async function buildApp(opts: AppOptions) {
     await requireUser(req, reply);
     if (req.user && !['admin', 'manager', 'supervisor'].includes(req.user.role)) return reply.code(403).send({ error: 'Staff only' });
   };
+  /** Staff accounts, whatever profile they're using (a supervisor in the employee view still gets their news). */
+  const requireStaffAccount = async (req: FastifyRequest, reply: FastifyReply) => {
+    await requireUser(req, reply);
+    if (req.user && !['admin', 'manager', 'supervisor'].includes(req.user.accountRole ?? req.user.role)) return reply.code(403).send({ error: 'Staff only' });
+  };
   const requireAdmin = async (req: FastifyRequest, reply: FastifyReply) => {
     await requireUser(req, reply);
     if (req.user && req.user.role !== 'admin') return reply.code(403).send({ error: 'Admins only' });
@@ -139,18 +147,19 @@ export async function buildApp(opts: AppOptions) {
   });
 
   /**
-   * First run only: creates the first admin account. On a server with ADMIN_EMAIL set only that email can
-   * be the first admin, and with ADMIN_PHONE a code sent to that mobile is asked first (two calls: without
-   * `code` it sends the code, with `code` it creates the account).
+   * First run only: creates the first admin account, who then signs in with their mobile like everyone.
+   * On a server with ADMIN_EMAIL set only that email can be the first admin, and ADMIN_PHONE fixes the mobile.
+   * Two calls: without `code` it sends a code to the mobile, with `code` it creates the account.
    */
-  app.post<{ Body: { name: string; email: string; password: string; demo?: boolean; code?: string } }>('/api/auth/setup', async (req, reply) => {
+  app.post<{ Body: { name: string; email: string; phone?: string; password?: string; demo?: boolean; code?: string } }>('/api/auth/setup', async (req, reply) => {
     const { name, email, password, demo, code } = req.body ?? ({} as never);
-    if (!name?.trim() || !email?.includes('@') || (password ?? '').length < 8)
-      return reply.code(400).send({ error: 'Name, a valid email and a password of at least 8 characters are required' });
+    if (!name?.trim() || !email?.includes('@')) return reply.code(400).send({ error: 'Your name and a valid email are required' });
     if ((await userCount()) > 0) return reply.code(409).send({ error: 'Setup already done' });
     const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
     if (adminEmail && email.trim().toLowerCase() !== adminEmail) return reply.code(403).send({ error: 'This server is reserved for its owner. Use the admin email it was set up with.' });
-    const adminPhone = process.env.ADMIN_PHONE ? normalizePhone(process.env.ADMIN_PHONE) : null;
+    const adminPhone = normalizePhone(process.env.ADMIN_PHONE ?? req.body?.phone ?? '');
+    // Without a mobile nobody could sign in again (tests with password sign-in on are the exception).
+    if (!adminPhone && !opts.passwordLogin) return reply.code(400).send({ error: 'Enter a valid mobile number: you will sign in with it.' });
     if (adminPhone) {
       if (lockedOut(req, reply, 'setup')) return;
       try {
@@ -171,7 +180,7 @@ export async function buildApp(opts: AppOptions) {
       const u: User = { id: uid('usr'), email: email.trim().toLowerCase(), name: name.trim(), role: 'admin', active: true, employeeId: null, phone: adminPhone };
       await c.query(
         `INSERT INTO users (id, email, name, password_hash, role, phone, phone_verified_at) VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $6::text IS NULL THEN NULL ELSE now() END)`,
-        [u.id, u.email, u.name, await hashPassword(password), u.role, adminPhone],
+        [u.id, u.email, u.name, await hashPassword(password || newToken()), u.role, adminPhone],
       );
       return u;
     });
@@ -186,6 +195,7 @@ export async function buildApp(opts: AppOptions) {
    * browser: the answer is then `{ needsCode, challenge }` and `/api/auth/login/verify` finishes it.
    */
   app.post<{ Body: { email: string; password: string } }>('/api/auth/login', async (req, reply) => {
+    if (!opts.passwordLogin) return reply.code(410).send({ error: 'Sign in with your mobile number.' });
     const { password } = req.body ?? ({} as never);
     const email = String(req.body?.email ?? '').trim().toLowerCase();
     if (lockedOut(req, reply, email)) return;
@@ -211,6 +221,7 @@ export async function buildApp(opts: AppOptions) {
   });
 
   app.post<{ Body: { challenge: string; code: string } }>('/api/auth/login/verify', async (req, reply) => {
+    if (!opts.passwordLogin) return reply.code(410).send({ error: 'Sign in with your mobile number.' });
     const key = `login:${String(req.body?.challenge ?? '')}`;
     if (lockedOut(req, reply, key)) return;
     let userId: string | null;
@@ -230,13 +241,12 @@ export async function buildApp(opts: AppOptions) {
   });
 
   /**
-   * Who signs in with this mobile: an account linked to an employee record with it verified, or the active
-   * employee record with it on file (with its account, or none yet). Staff with an employee record sign in by
-   * phone as Employee only; their staff profiles need the email, password and code.
+   * Who signs in with this mobile: the account with it verified, the account an admin entered it for, or the
+   * active employee record with it on file (with its account, or none yet: one is made at the first sign-in).
    */
-  const employeeForPhone = async (phone: string): Promise<{ user: User | null; employee: { id: string; name: string } } | null> => {
-    const verified = (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.phone = $1 AND u.phone_verified_at IS NOT NULL`, [phone])).rows[0];
-    if (verified) return verified.active && verified.employeeId ? { user: verified, employee: { id: verified.employeeId, name: verified.name } } : null;
+  const accountForPhone = async (phone: string): Promise<{ user: User | null; employee: { id: string; name: string } | null } | null> => {
+    const byPhone = (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.phone = $1 ORDER BY u.phone_verified_at IS NULL, u.created_at LIMIT 1`, [phone])).rows[0];
+    if (byPhone) return byPhone.active ? { user: byPhone, employee: null } : null;
     const emps = (await db.query<{ id: string; name: string; phone: string | null }>(`SELECT id, name, data->>'phone' AS phone FROM employees WHERE active AND data->>'phone' <> ''`)).rows;
     const emp = emps.find((e) => e.phone && normalizePhone(e.phone) === phone);
     if (!emp) return null;
@@ -246,7 +256,7 @@ export async function buildApp(opts: AppOptions) {
   };
 
   /**
-   * Employee sign-in with only their mobile: a code by SMS, then `/api/auth/phone/verify`. The answer is the
+   * Sign-in for everyone: their mobile and a code by SMS, then `/api/auth/phone/verify`. The answer is the
    * same whether or not the number belongs to someone, so numbers can't be probed; unknown numbers count as failures.
    */
   app.post<{ Body: { phone: string } }>('/api/auth/phone', async (req, reply) => {
@@ -255,7 +265,7 @@ export async function buildApp(opts: AppOptions) {
     const account = `phone:${phone}`;
     if (lockedOut(req, reply, account)) return;
     const challenge = uid('lgn');
-    const found = await employeeForPhone(phone);
+    const found = await accountForPhone(phone);
     if (!found) {
       failed(req, account);
       return { needsCode: true, challenge, phone: maskPhone(phone) };
@@ -283,10 +293,10 @@ export async function buildApp(opts: AppOptions) {
       throw e;
     }
     // Looked up again: the account may have changed while the code was on its way.
-    const found = await employeeForPhone(phone);
+    const found = await accountForPhone(phone);
     if (!found) return reply.code(401).send({ error: 'This mobile can no longer sign in. Ask your manager.' });
     let userId = found.user?.id;
-    if (!userId) {
+    if (!userId && found.employee) {
       // First sign-in of an employee without an account: one is made, linked to their record (no password).
       userId = uid('usr');
       await db.query('INSERT INTO users (id, email, name, password_hash, role, employee_id) VALUES ($1, $2, $3, $4, $5, $6)', [
@@ -298,11 +308,26 @@ export async function buildApp(opts: AppOptions) {
         found.employee.id,
       ]);
     }
+    if (!userId) return reply.code(401).send({ error: 'This mobile can no longer sign in. Ask your manager.' });
+    if (!found.user) {
+      // A new account: trained for a supervising position means Supervisor from the start.
+      const c = await db.connect();
+      try {
+        await syncSupervisorRoles(db, (await loadState(c)).data);
+      } finally {
+        c.release();
+      }
+    }
     // The code proved the number is theirs.
-    await db.query('UPDATE users SET phone = $2, phone_verified_at = now() WHERE id = $1', [userId, phone]);
-    const user = asProfile((await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.id = $1`, [userId])).rows[0], 'employee');
-    await signIn(req, reply, user.id, false, true);
-    return { user: { ...user, phoneOnly: true } };
+    try {
+      await db.query('UPDATE users SET phone = $2, phone_verified_at = now() WHERE id = $1', [userId, phone]);
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505') return reply.code(409).send({ error: 'That number is already linked to another account. Ask your manager.' });
+      throw e;
+    }
+    const user = (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.id = $1`, [userId])).rows[0];
+    await signIn(req, reply, user.id, false);
+    return { user };
   });
 
   /** Switches the session to another of the person's profiles (see `profilesFor`). */
@@ -323,6 +348,7 @@ export async function buildApp(opts: AppOptions) {
   });
 
   app.post<{ Body: { current: string; next: string } }>('/api/auth/password', { preHandler: requireUser }, async (req, reply) => {
+    if (!opts.passwordLogin) return reply.code(410).send({ error: 'Accounts sign in with their mobile number; there are no passwords.' });
     const { current, next } = req.body ?? ({} as never);
     if ((next ?? '').length < 8) return reply.code(400).send({ error: 'The new password needs at least 8 characters' });
     const row = (await db.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = $1', [req.user!.id])).rows[0];
@@ -333,7 +359,8 @@ export async function buildApp(opts: AppOptions) {
 
   // ---------- Users (admin) ----------
   app.get('/api/users', { preHandler: requireAdmin }, async () => {
-    return (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u ORDER BY u.name`)).rows;
+    // `mobile`: the number on file, verified or not (it's verified at their first sign-in).
+    return (await db.query<User>(`SELECT ${USER_COLUMNS}, u.phone AS mobile FROM users u ORDER BY u.name`)).rows;
   });
 
   /** Unique-constraint errors as messages people understand. */
@@ -342,20 +369,23 @@ export async function buildApp(opts: AppOptions) {
     return (e as { constraint?: string }).constraint === 'users_employee_idx' ? 'That employee already has an account' : 'That email is already used';
   };
 
-  app.post<{ Body: { name: string; email: string; role: Role; password: string; employeeId?: string | null } }>('/api/users', { preHandler: requireAdmin }, async (req, reply) => {
+  app.post<{ Body: { name: string; email: string; role: Role; phone?: string; password?: string; employeeId?: string | null } }>('/api/users', { preHandler: requireAdmin }, async (req, reply) => {
     const { name, email, role, password, employeeId } = req.body ?? ({} as never);
-    if (!name?.trim() || !email?.includes('@') || !ROLES.includes(role) || (password ?? '').length < 8)
-      return reply.code(400).send({ error: 'Name, valid email, role and a password of at least 8 characters are required' });
+    if (!name?.trim() || !email?.includes('@') || !ROLES.includes(role)) return reply.code(400).send({ error: 'Name, valid email and role are required' });
     if (role === 'employee' && !employeeId) return reply.code(400).send({ error: 'Choose the employee this account belongs to' });
+    const phone = req.body?.phone ? normalizePhone(req.body.phone) : null;
+    if (req.body?.phone && !phone) return reply.code(400).send({ error: 'That mobile number is not valid' });
     const id = uid('usr');
     try {
-      await db.query('INSERT INTO users (id, email, name, password_hash, role, employee_id) VALUES ($1, $2, $3, $4, $5, $6)', [
+      // No password: they sign in with this mobile (verified by the code the first time).
+      await db.query('INSERT INTO users (id, email, name, password_hash, role, employee_id, phone) VALUES ($1, $2, $3, $4, $5, $6, $7)', [
         id,
         email.trim().toLowerCase(),
         name.trim(),
-        await hashPassword(password),
+        await hashPassword(opts.passwordLogin && password ? password : newToken()),
         role,
         employeeId || null,
+        phone,
       ]);
     } catch (e) {
       const msg = duplicate(e);
@@ -365,18 +395,29 @@ export async function buildApp(opts: AppOptions) {
     return { id };
   });
 
-  app.patch<{ Params: { id: string }; Body: { name?: string; role?: Role; active?: boolean; password?: string; employeeId?: string | null } }>(
+  app.patch<{ Params: { id: string }; Body: { name?: string; role?: Role; active?: boolean; password?: string; phone?: string; employeeId?: string | null } }>(
     '/api/users/:id',
     { preHandler: requireAdmin },
     async (req, reply) => {
       const { name, role, active, password, employeeId } = req.body ?? {};
+      if (req.body?.phone !== undefined) {
+        const phone = normalizePhone(req.body.phone);
+        if (!phone) return reply.code(400).send({ error: 'That mobile number is not valid' });
+        // A new number is verified again at their next sign-in.
+        try {
+          await db.query('UPDATE users SET phone = $2, phone_verified_at = CASE WHEN phone = $2 THEN phone_verified_at END WHERE id = $1', [req.params.id, phone]);
+        } catch (e) {
+          if ((e as { code?: string }).code === '23505') return reply.code(409).send({ error: 'That number is already linked to another account' });
+          throw e;
+        }
+      }
       if (role && !ROLES.includes(role)) return reply.code(400).send({ error: 'Unknown role' });
       if (password != null && password.length < 8) return reply.code(400).send({ error: 'Password needs at least 8 characters' });
       if (req.params.id === req.user!.id && (role && role !== 'admin' || active === false))
         return reply.code(400).send({ error: "You can't remove your own admin access" });
       try {
         await db.query(
-          `UPDATE users SET name = coalesce($2, name), role = coalesce($3, role), active = coalesce($4, active),
+          `UPDATE users SET name = coalesce($2, name), role = coalesce($3, role), role_from_position = CASE WHEN $3::text IS NULL THEN role_from_position ELSE false END, active = coalesce($4, active),
              password_hash = coalesce($5, password_hash), employee_id = CASE WHEN $6 THEN $7 ELSE employee_id END WHERE id = $1`,
           [req.params.id, name?.trim() || null, role ?? null, active ?? null, password ? await hashPassword(password) : null, employeeId !== undefined, employeeId || null],
         );
@@ -486,16 +527,26 @@ export async function buildApp(opts: AppOptions) {
       const visible = seesEverything(user.role) ? patch : diffState(viewFor(user, before), viewFor(user, after));
       if (isEmptyPatch(patch)) return { revision: null as number | null, patch: visible, result, notifications: [] };
       await savePatch(c, patch);
-      return { revision: await bumpRevision(c), patch: visible, result, notifications: notificationsFor(command, before, after, result, user) };
+      // Who is trained for a supervising position may have changed.
+      const people = !!(patch.upserts.employees || patch.upserts.positions || patch.deletes.employees || patch.deletes.positions);
+      return {
+        revision: await bumpRevision(c),
+        patch: visible,
+        result,
+        notifications: notificationsFor(command, before, after, result, user),
+        ...(people ? { rolesFrom: after } : {}),
+      };
     });
     if (out.revision != null) hub.broadcast({ revision: out.revision, by: user.id, command: command.type });
+    if ('rolesFrom' in out && out.rolesFrom) await syncSupervisorRoles(db, out.rolesFrom);
     // Notifications go out after the change is saved, without holding up the response.
     for (const n of out.notifications) {
-      void sendPush(db, n.to, n.message);
-      if (n.kind) void saveStaffNotification(db, n.to, n.message, n.kind, n.link).catch((e) => app.log.warn(`Saving a notification failed: ${(e as Error).message}`));
+      // Held ones (for the next supervisor on duty) are pushed by the minute loop when their time comes.
+      if (!n.deliverAt) void sendPush(db, n.to, n.message);
+      if (n.kind) void saveStaffNotification(db, n.to, n.message, n.kind, n.link, n.deliverAt).catch((e) => app.log.warn(`Saving a notification failed: ${(e as Error).message}`));
       if (n.sms) void sendSmsTo(db, n.to, n.sms);
     }
-    const { notifications: _, ...response } = out;
+    const { notifications: _, rolesFrom: __, ...response } = out as typeof out & { rolesFrom?: unknown };
     return response;
   }
 
@@ -722,6 +773,8 @@ export async function buildApp(opts: AppOptions) {
       try {
         const n = await runReminders(db);
         if (n) app.log.info(`Shift reminders sent to ${n} employee${n === 1 ? '' : 's'}`);
+        const held = await releaseHeldNotifications(db);
+        if (held) app.log.info(`${held} held notification${held === 1 ? '' : 's'} sent`);
       } catch (e) {
         app.log.warn(`Shift reminders failed: ${(e as Error).message}`);
       } finally {
@@ -765,8 +818,8 @@ export async function buildApp(opts: AppOptions) {
   const stopNotifications = onStaffNotification(() => hub.broadcast({ notification: true }));
   app.addHook('onClose', async () => void stopNotifications());
 
-  app.get('/api/notifications', { preHandler: requireStaff }, async (req) => notificationsOf(db, req.user!));
-  app.post<{ Body: { ids?: string[] } }>('/api/notifications/read', { preHandler: requireStaff }, async (req) => {
+  app.get('/api/notifications', { preHandler: requireStaffAccount }, async (req) => notificationsOf(db, req.user!));
+  app.post<{ Body: { ids?: string[] } }>('/api/notifications/read', { preHandler: requireStaffAccount }, async (req) => {
     await markRead(db, req.user!, Array.isArray(req.body?.ids) ? req.body.ids : undefined);
     return { ok: true };
   });

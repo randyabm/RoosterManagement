@@ -2,6 +2,7 @@ import { Bell, CalendarClock, GraduationCap, Hand, MessageSquare, Thermometer, U
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { periodStartFor } from '../domain/dates';
 import { useNotifications, type NotificationKind, type StaffNotification } from '../store/notifications';
+import { useAuth } from '../store/auth';
 import { useStore } from '../store/useStore';
 import { useUi } from '../store/ui';
 
@@ -25,9 +26,11 @@ function ago(iso: string): string {
   return d === 1 ? 'yesterday' : `${d} days ago`;
 }
 
-/** Goes to what the notification is about and marks it read. */
-function open(n: StaffNotification) {
+/** Goes to what the notification is about and marks it read; from the employee view, back to their staff profile first. */
+async function open(n: StaffNotification) {
   void useNotifications.getState().markRead([n.id]);
+  const user = useAuth.getState().user;
+  if (user?.role === 'employee' && user.accountRole && user.accountRole !== 'employee') await useAuth.getState().chooseProfile(user.accountRole);
   const ui = useUi.getState();
   const link = n.link;
   if (!link) return;
@@ -54,7 +57,7 @@ function Item({ n, onOpen }: { n: StaffNotification; onOpen: () => void }) {
 }
 
 /** The bell in the menu: unread count and the list of notifications. */
-export function NotificationBell({ wide }: { wide: string }) {
+export function NotificationBell({ wide, compact }: { wide: string; compact?: boolean }) {
   const items = useNotifications((s) => s.items);
   const [show, setShow] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -66,10 +69,10 @@ export function NotificationBell({ wide }: { wide: string }) {
     return () => document.removeEventListener('mousedown', close);
   }, [show]);
   return (
-    <div ref={ref} className="relative px-2 pb-2">
+    <div ref={ref} className={compact ? 'relative' : 'relative px-2 pb-2'}>
       <button
         onClick={() => setShow((v) => !v)}
-        className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${show ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
+        className={`flex items-center gap-3 rounded-lg text-sm font-medium transition ${compact ? 'p-2' : 'w-full px-3 py-2'} ${show ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
         title="Notifications"
       >
         <span className="relative">
@@ -79,7 +82,9 @@ export function NotificationBell({ wide }: { wide: string }) {
         <span className={`flex-1 text-left ${wide}`}>Notifications</span>
       </button>
       {show && (
-        <div className="absolute top-0 left-full z-40 ml-2 w-80 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+        <div
+          className={`absolute z-40 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg ${compact ? 'top-full right-0 mt-1' : 'top-0 left-full ml-2'}`}
+        >
           <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
             <span className="flex-1 text-sm font-semibold text-slate-900">Notifications</span>
             {unread > 0 && (
@@ -97,7 +102,7 @@ export function NotificationBell({ wide }: { wide: string }) {
                   key={n.id}
                   n={n}
                   onOpen={() => {
-                    open(n);
+                    void open(n);
                     setShow(false);
                   }}
                 />
@@ -126,7 +131,7 @@ export function NotificationToast() {
       <button
         className="min-w-0 flex-1 text-left"
         onClick={() => {
-          open(toast);
+          void open(toast);
           useNotifications.getState().dismissToast();
         }}
       >

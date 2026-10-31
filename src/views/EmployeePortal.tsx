@@ -15,6 +15,7 @@ import { useStore } from '../store/useStore';
 import { shiftCode } from './roster/SheetGrid';
 import { AccountSection } from './UsersSection';
 import { CourseBreaks } from './portal/CourseBreaks';
+import { NotificationBell, NotificationToast } from '../components/Notifications';
 import { MyAvailability } from './portal/MyAvailability';
 import { MyShifts } from './portal/MyShifts';
 
@@ -43,6 +44,7 @@ export function EmployeePortal({ user }: { user: User }) {
               {me?.name ?? user.name} · {data.settings.businessName}
             </div>
           </div>
+          {user.accountRole && user.accountRole !== 'employee' && <NotificationBell wide="sr-only" compact />}
           {profilesOf(user).length > 1 && (
             <Button size="sm" variant="ghost" onClick={() => useAuth.getState().pickProfile()} title="Switch profile">
               <Repeat2 size={14} /> <span className="hidden sm:inline">Switch profile</span>
@@ -55,6 +57,7 @@ export function EmployeePortal({ user }: { user: User }) {
       </header>
 
       <main className="mx-auto max-w-2xl space-y-5 px-4 py-5">
+        {user.accountRole && user.accountRole !== 'employee' && <NotificationToast />}
         {!me ? (
           <Empty>Your account isn't linked to an employee record yet. Ask an administrator to link it in Settings → Users.</Empty>
         ) : (

@@ -4,6 +4,7 @@ import { api } from '../api';
 import { weekdayOf } from '../domain/dates';
 import { portalSettings, type PortalSettings } from '../domain/portal';
 import { ISSUE_LABEL, type IssueKind } from '../domain/issues';
+import { supervisionSettings, type SupervisionSettings } from '../domain/supervision';
 import { businessTimeZone } from '../domain/timezone';
 import { CONTRACT_LABEL } from '../domain/rules';
 import type { AppData, ContractRule, ContractType } from '../domain/types';
@@ -158,6 +159,8 @@ export function SettingsView() {
 
       <AlertsSection />
 
+      <SupervisionSection />
+
       </fieldset>
       )}
 
@@ -306,6 +309,40 @@ function AlertsSection() {
             {ISSUE_LABEL[k]}
           </label>
         ))}
+      </div>
+    </section>
+  );
+}
+
+/** Who hears about sick reports and no-shows, and when: the supervisor on duty, or after hours the next one. */
+function SupervisionSection() {
+  const settings = useData().settings;
+  const cfg = supervisionSettings(settings);
+  const set = (patch: Partial<SupervisionSettings>) => void useStore.getState().setSettings({ supervision: { ...cfg, ...patch } });
+  const hasSupervisingPosition = useData().positions.some((p) => p.supervises);
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-5">
+      <h2 className="mb-1 text-sm font-semibold text-slate-900">Supervisor notifications</h2>
+      <p className="mb-4 text-xs text-slate-500">
+        Admins and managers hear about every sick report, no-show and offer taken. Supervisors only hear about the shifts they supervise: during
+        supervision hours, the one working at that time; outside them, the next supervisor to start, a while before their shift. If no supervisor fits,
+        all of them are told.
+      </p>
+      {!hasSupervisingPosition && (
+        <p className="mb-3 rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+          No position is marked as supervising yet: mark it in Positions (&quot;This position supervises the shift&quot;). Until then all supervisors are told.
+        </p>
+      )}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Supervision starts" hint="Business time">
+          <LazyInput type="time" value={cfg.start} onCommit={(v) => /^\d{2}:\d{2}$/.test(v) && set({ start: v })} />
+        </Field>
+        <Field label="Supervision ends">
+          <LazyInput type="time" value={cfg.end} onCommit={(v) => /^\d{2}:\d{2}$/.test(v) && set({ end: v })} />
+        </Field>
+        <Field label="After hours, tell the next supervisor" hint="Minutes before their shift starts">
+          <LazyInput type="number" min={0} step={5} value={cfg.leadMinutes} onCommit={(v) => set({ leadMinutes: Math.max(0, Number(v) || 0) })} />
+        </Field>
       </div>
     </section>
   );

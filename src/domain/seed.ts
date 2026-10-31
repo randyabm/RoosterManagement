@@ -13,7 +13,7 @@ export const PALETTE = ['#2563eb', '#16a34a', '#db2777', '#ea580c', '#7c3aed', '
 function positions(): Position[] {
   return [
     {
-      id: 'pos_sup', name: 'Supervisor', color: '#7c3aed', priority: 1, active: true,
+      id: 'pos_sup', name: 'Supervisor', supervises: true, color: '#7c3aed', priority: 1, active: true,
       shifts: [
         { id: 'tpl_sup_am', name: 'Opening', start: '06:00', end: '14:00', breakMinutes: 30, days: ALL, headcount: 1 },
         { id: 'tpl_sup_pm', name: 'Closing', start: '14:00', end: '22:00', breakMinutes: 30, days: [4, 5], headcount: 1 },

@@ -1,10 +1,13 @@
-import { KeyRound, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { ROLE_INFO, ROLE_LABEL, ROLES } from '../domain/permissions';
-import { formatPhone } from '../domain/phone';
+import { formatPhone, normalizePhone } from '../domain/phone';
 import type { Employee } from '../domain/types';
-import { useAuth, type Role, type User } from '../store/auth';
+import { useAuth, type Role, type User as AuthUser } from '../store/auth';
+
+/** A user as admins see them: `mobile` is the number on file, `phone` only once it is verified. */
+type User = AuthUser & { mobile?: string | null };
 import { useData } from '../store/hooks';
 import { Badge, Button, Field, Modal } from '../components/ui';
 
@@ -39,50 +42,22 @@ function EmployeeOptions({ employees, users, current, none }: { employees: Emplo
 
 export function AccountSection() {
   const user = useAuth((a) => a.user)!;
-  const [current, setCurrent] = useState('');
-  const [next, setNext] = useState('');
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  // Employees sign in with their mobile and a code; the password belongs to staff profiles.
-  if (user.role === 'employee')
-    return (
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="mb-1 text-sm font-semibold text-slate-900">Your account</h2>
-        <p className="text-xs text-slate-500">
-          {user.name}
-          {user.phone && ` · ${formatPhone(user.phone)}`} — you sign in with your mobile and a code we text you.
-        </p>
-      </section>
-    );
+  // Everyone signs in with their mobile and a code: there is no password to manage.
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-5">
       <h2 className="mb-1 text-sm font-semibold text-slate-900">Your account</h2>
-      <p className="mb-4 text-xs text-slate-500">
-        {user.name} · {user.email} · <Badge color="blue">{user.role}</Badge> — your name is stamped on everything you record.
+      <p className="text-xs text-slate-500">
+        {user.name}
+        {user.role !== 'employee' && !user.email.endsWith('@phone.invalid') && ` · ${user.email}`}
+        {user.phone && ` · ${formatPhone(user.phone)}`}
+        {user.role !== 'employee' && (
+          <>
+            {' · '}
+            <Badge color="blue">{user.role}</Badge>
+          </>
+        )}{' '}
+        — you sign in with your mobile and a code we text you.
       </p>
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Current password">
-          <input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
-        </Field>
-        <Field label="New password (8+ characters)">
-          <input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" />
-        </Field>
-        <Button
-          disabled={!current || next.length < 8}
-          onClick={async () => {
-            try {
-              await api('/api/auth/password', { current, next });
-              setMsg({ ok: true, text: 'Password changed.' });
-              setCurrent('');
-              setNext('');
-            } catch (e) {
-              setMsg({ ok: false, text: (e as Error).message });
-            }
-          }}
-        >
-          <KeyRound size={14} /> Change password
-        </Button>
-      </div>
-      {msg && <p className={`mt-2 text-xs ${msg.ok ? 'text-emerald-600' : 'text-red-600'}`}>{msg.text}</p>}
     </section>
   );
 }
@@ -124,7 +99,17 @@ export function UsersSection() {
                 <div className="font-medium text-slate-900">{u.name}</div>
                 <div className="text-xs text-slate-500">
                   {/* Accounts made at a first mobile sign-in have no real email. */}
-                  {u.email.endsWith('@phone.invalid') ? `Mobile sign-in${u.phone ? ` · ${formatPhone(u.phone)}` : ''}` : u.email}
+                  {u.email.endsWith('@phone.invalid') ? 'Created at first sign-in' : u.email}
+                </div>
+                <div className="text-xs">
+                  {u.mobile ? (
+                    <span className={u.phone ? 'text-slate-500' : 'text-amber-700'} title={u.phone ? 'Verified' : 'Verified at their first sign-in'}>
+                      {formatPhone(u.mobile)}
+                      {!u.phone && ' · not verified yet'}
+                    </span>
+                  ) : (
+                    <span className="text-red-600">No mobile: can&apos;t sign in</span>
+                  )}
                 </div>
               </td>
               <td className="py-2 pr-2">
@@ -151,11 +136,11 @@ export function UsersSection() {
                       size="sm"
                       variant="ghost"
                       onClick={() => {
-                        const pw = prompt(`New password for ${u.name} (8+ characters)`);
-                        if (pw) void patch(u.id, { password: pw });
+                        const m = prompt(`Mobile for ${u.name} (they sign in with it)`, u.mobile ? formatPhone(u.mobile) : '');
+                        if (m) void patch(u.id, { phone: m });
                       }}
                     >
-                      Reset password
+                      {u.mobile ? 'Change mobile' : 'Add mobile'}
                     </Button>
                     <Button size="sm" variant={u.active ? 'danger' : 'secondary'} onClick={() => patch(u.id, { active: !u.active })}>
                       {u.active ? 'Deactivate' : 'Reactivate'}
@@ -192,7 +177,7 @@ export function UsersSection() {
 
 function AddUserModal({ users, onClose, onAdded }: { users: User[]; onClose: () => void; onAdded: () => void }) {
   const { employees } = useData();
-  const [form, setForm] = useState({ name: '', email: '', role: 'supervisor' as Role, password: '', employeeId: '' });
+  const [form, setForm] = useState({ name: '', email: '', role: 'supervisor' as Role, phone: '', employeeId: '' });
   const [error, setError] = useState<string | null>(null);
   return (
     <Modal
@@ -205,7 +190,7 @@ function AddUserModal({ users, onClose, onAdded }: { users: User[]; onClose: () 
           </Button>
           <Button
             variant="primary"
-            disabled={!form.name.trim() || !form.email.includes('@') || form.password.length < 8 || (form.role === 'employee' && !form.employeeId)}
+            disabled={!form.name.trim() || !form.email.includes('@') || !normalizePhone(form.phone) || (form.role === 'employee' && !form.employeeId)}
             onClick={async () => {
               try {
                 await api('/api/users', { ...form, employeeId: form.role !== 'viewer' ? form.employeeId || null : null });
@@ -248,8 +233,8 @@ function AddUserModal({ users, onClose, onAdded }: { users: User[]; onClose: () 
             </select>
           </Field>
         )}
-        <Field label="Temporary password" hint="8+ characters; they can change it in Settings">
-          <input type="text" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} autoComplete="off" />
+        <Field label="Mobile" hint="They sign in with it: we text them a code">
+          <input type="tel" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="0412 345 678" autoComplete="off" />
         </Field>
       </div>
       {error && <p className="mt-3 text-xs text-red-600">{error}</p>}

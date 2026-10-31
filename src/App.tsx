@@ -1,4 +1,4 @@
-import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LogOut, Repeat2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
+import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LifeBuoy, LogOut, Repeat2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
 import { useEffect, useMemo, type ComponentType } from 'react';
 import { periodStartFor, todayISO } from './domain/dates';
 import { findIssues, sortIssues } from './domain/issues';
@@ -18,6 +18,7 @@ import { EmployeesView } from './views/EmployeesView';
 import { LeaveView } from './views/LeaveView';
 import { PositionsView } from './views/PositionsView';
 import { RecurringView } from './views/RecurringView';
+import { CoverageView } from './views/CoverageView';
 import { RosterView } from './views/RosterView';
 import { SettingsView } from './views/SettingsView';
 
@@ -26,6 +27,7 @@ const PLANNING_ONLY: View[] = ['planning', 'positions', 'recurring'];
 
 const NAV: { id: View; label: string; icon: ComponentType<{ size?: number }> }[] = [
   { id: 'roster', label: 'Roster', icon: CalendarRange },
+  { id: 'coverage', label: 'Coverage', icon: LifeBuoy },
   { id: 'planning', label: 'Planning', icon: CalendarCog },
   { id: 'log', label: 'Incident log', icon: ClipboardList },
   { id: 'history', label: 'History', icon: History },
@@ -62,7 +64,7 @@ export default function App() {
 function Shell({ user }: { user: User }) {
   const current = useUi((u) => u.view);
   // Messages can be about people's health, so viewers don't see them.
-  const nav = NAV.filter((n) => (user.role !== 'supervisor' || !PLANNING_ONLY.includes(n.id)) && (user.role !== 'viewer' || n.id !== 'messages'));
+  const nav = NAV.filter((n) => (user.role !== 'supervisor' || !PLANNING_ONLY.includes(n.id)) && (user.role !== 'viewer' || (n.id !== 'messages' && n.id !== 'coverage')));
   const view = nav.some((n) => n.id === current) ? current : 'roster';
   const setView = useUi((u) => u.setView);
   const collapsed = useUi((u) => u.navCollapsed);
@@ -149,6 +151,7 @@ function Shell({ user }: { user: User }) {
         {view === 'leave' && <LeaveView />}
         {view === 'holidays' && <HolidaysView />}
         {view === 'messages' && <MessagesView />}
+        {view === 'coverage' && <CoverageView />}
         {view === 'settings' && <SettingsView />}
       </main>
     </div>

@@ -1,4 +1,5 @@
 import type { PortalSettings } from './portal';
+import type { SupervisionSettings } from './supervision';
 
 export type ContractType = 'full_time' | 'part_time' | 'casual';
 
@@ -109,6 +110,11 @@ export interface Position {
   priority: PositionPriority;
   shifts: ShiftTemplate[];
   active: boolean;
+  /**
+   * Whoever works this position supervises the shift: people trained for it get the Supervisor profile,
+   * and the supervisor on duty is the one working it.
+   */
+  supervises?: boolean;
 }
 
 export interface RecurringAssignment {
@@ -245,6 +251,8 @@ export interface Settings {
   disabledAlerts?: string[];
   /** Alerts someone marked as fine; they come back when the alert's details change. */
   dismissedAlerts?: DismissedAlert[];
+  /** Supervision hours and how held news reaches the next supervisor (see domain/supervision.ts). */
+  supervision?: Partial<SupervisionSettings>;
   /** IANA time zone of the business (e.g. Australia/Sydney), for things that happen at a set time. */
   timeZone?: string;
   /** What employees see in their portal (defaults when missing). */

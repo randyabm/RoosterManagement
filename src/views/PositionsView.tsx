@@ -44,6 +44,7 @@ export function PositionsView() {
                   <span className="h-4 w-4 rounded" style={{ background: p.color }} />
                   <h3 className="font-semibold text-slate-900">{p.name}</h3>
                   <Badge color={p.priority === 1 ? 'red' : p.priority === 2 ? 'slate' : 'green'}>{PRIORITY_LABEL[p.priority]}</Badge>
+                  {p.supervises && <Badge color="violet">Supervises</Badge>}
                   {!p.active && <Badge>Inactive</Badge>}
                 </div>
                 <Button size="sm" variant="ghost" onClick={() => setEditing(structuredClone(p))}>
@@ -166,6 +167,13 @@ function PositionForm({ initial, onClose }: { initial: Position; onClose: () => 
       <Field label="External ID" hint="ID of this position/area in other systems (optional)" className="mt-3">
         <input value={p.externalId ?? ''} onChange={(e) => setP({ ...p, externalId: e.target.value.trim() || undefined })} placeholder="e.g. AREA-BAR" />
       </Field>
+      <label className="mt-3 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-0.5" checked={!!p.supervises} onChange={(e) => setP({ ...p, supervises: e.target.checked || undefined })} />
+        <span>
+          This position supervises the shift
+          <span className="block text-xs text-slate-500">People trained for it get the Supervisor profile, and whoever works it hears about sick reports and no-shows on that shift.</span>
+        </span>
+      </label>
       <label className="mt-3 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={p.active} onChange={(e) => setP({ ...p, active: e.target.checked })} /> Active
       </label>

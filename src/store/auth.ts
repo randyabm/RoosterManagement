@@ -37,13 +37,10 @@ interface Auth {
   status: 'loading' | 'setup' | 'login' | 'profile' | 'ready' | 'offline';
   user: User | null;
   check(): Promise<void>;
-  /** Resolves with the code step when an SMS code is needed to finish. */
-  login(email: string, password: string): Promise<CodeStep | null>;
-  verifyLogin(code: string): Promise<void>;
-  /** Employee sign-in: sends a code by SMS to their mobile. */
+  /** Sign-in for everyone: sends a code by SMS to their mobile. */
   phoneLogin(phone: string): Promise<CodeStep>;
   verifyPhoneLogin(code: string): Promise<void>;
-  setup(name: string, email: string, password: string, demo: boolean, code?: string): Promise<CodeStep | null>;
+  setup(name: string, email: string, phone: string, demo: boolean, code?: string): Promise<CodeStep | null>;
   /** Works as another of the person's profiles. */
   chooseProfile(role: Role): Promise<void>;
   /** Shows the profile picker again. */
@@ -55,7 +52,7 @@ interface Auth {
 
 let challenge: string | null = null;
 
-/** After an email and password sign-in, people with more than one profile choose one. */
+/** After signing in, people with more than one profile (e.g. Admin and Employee) choose one. */
 const afterSignIn = (u: User): Auth['status'] => (profilesOf(u).length > 1 ? 'profile' : 'ready');
 
 export const useAuth = create<Auth>()((set) => ({
@@ -69,20 +66,6 @@ export const useAuth = create<Auth>()((set) => ({
       set({ status: 'offline' });
     }
   },
-  login: async (email, password) => {
-    const r = await api<{ user: User } | CodeAnswer>('/api/auth/login', { email, password });
-    if ('needsCode' in r) {
-      challenge = r.challenge ?? null;
-      return { phone: r.phone, devCode: r.devCode };
-    }
-    set({ user: r.user, status: afterSignIn(r.user) });
-    return null;
-  },
-  verifyLogin: async (code) => {
-    const { user } = await api<{ user: User }>('/api/auth/login/verify', { challenge, code });
-    challenge = null;
-    set({ user, status: afterSignIn(user) });
-  },
   phoneLogin: async (phone) => {
     const r = await api<CodeAnswer>('/api/auth/phone', { phone });
     challenge = r.challenge ?? null;
@@ -91,10 +74,10 @@ export const useAuth = create<Auth>()((set) => ({
   verifyPhoneLogin: async (code) => {
     const { user } = await api<{ user: User }>('/api/auth/phone/verify', { challenge, code });
     challenge = null;
-    set({ user, status: 'ready' });
+    set({ user, status: afterSignIn(user) });
   },
-  setup: async (name, email, password, demo, code) => {
-    const r = await api<{ user: User } | CodeAnswer>('/api/auth/setup', { name, email, password, demo, code });
+  setup: async (name, email, phone, demo, code) => {
+    const r = await api<{ user: User } | CodeAnswer>('/api/auth/setup', { name, email, phone, demo, code });
     if ('needsCode' in r) return { phone: r.phone, devCode: r.devCode };
     set({ user: r.user, status: 'ready' });
     return null;

@@ -9,6 +9,7 @@ import { portalWindowStart } from '../src/domain/portal';
 import type { AppData, Employee, Shift } from '../src/domain/types';
 import { buildApp } from './app';
 import { runReminders } from './reminders';
+import { releaseHeldNotifications, saveStaffNotification } from './staffNotifications';
 import { createPool, migrate, type Db } from './db';
 
 const envFile = join(import.meta.dirname, '..', '.env');
@@ -36,7 +37,7 @@ describe.skipIf(!url)('API', () => {
     db = createPool(url!);
     await db.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
     await migrate(db);
-    app = await buildApp({ db });
+    app = await buildApp({ db, passwordLogin: true });
   });
 
   afterAll(async () => {
@@ -137,7 +138,9 @@ describe.skipIf(!url)('API', () => {
 
   it('shows employees only their own records and lets them report sick with a certificate', async () => {
     const all = (await call('GET', '/api/state', 'admin')).body.data;
-    const me = all.shifts.find((x: { employeeId: string | null; date: string }) => x.employeeId && x.date === '2026-11-05').employeeId as string;
+    // Someone not trained for the supervising position, who stays an Employee account.
+    const supervisors = new Set((all.employees as Employee[]).filter((e) => e.skills.includes('pos_sup')).map((e) => e.id));
+    const me = all.shifts.find((x: { employeeId: string | null; date: string }) => x.employeeId && x.date === '2026-11-05' && !supervisors.has(x.employeeId)).employeeId as string;
     expect((await call('POST', '/api/users', 'admin', { name: 'Emp', email: 'emp@example.test', role: 'employee', password: 'test-password-5' })).status).toBe(400);
     expect((await call('POST', '/api/users', 'admin', { name: 'Emp', email: 'emp@example.test', role: 'employee', password: 'test-password-5', employeeId: me })).status).toBe(200);
     const dup = await call('POST', '/api/users', 'admin', { name: 'Emp2', email: 'emp2@example.test', role: 'employee', password: 'test-password-5', employeeId: me });
@@ -424,7 +427,7 @@ describe.skipIf(!url)('API', () => {
     const r = await phoneSignIn('+61 412 000 111');
     expect(r.start).toMatchObject({ needsCode: true, phone: '+61412•••111' });
     expect(r.status).toBe(200);
-    expect(r.body.user).toMatchObject({ role: 'employee', employeeId: emp.id, name: emp.name, phone: '+61412000111', phoneOnly: true });
+    expect(r.body.user).toMatchObject({ role: 'employee', employeeId: emp.id, name: emp.name, phone: '+61412000111' });
     sid.phoneEmp = r.cookie!;
     expect((await call('GET', '/api/auth/me', 'phoneEmp')).body.user).toMatchObject({ role: 'employee', employeeId: emp.id });
     // The second time the same account is used.
@@ -440,7 +443,7 @@ describe.skipIf(!url)('API', () => {
     expect((await call('POST', '/api/auth/phone', undefined, { phone: 'abc' })).status).toBe(400);
   });
 
-  it('lets staff who also work shifts choose their profile, but a phone sign-in is only Employee', async () => {
+  it('signs staff in with their mobile too, with all their profiles', async () => {
     const [emp] = await unlinkedEmployees();
     const mia = (await call('GET', '/api/users', 'admin')).body.find((u: { email: string }) => u.email === 'mia@example.test');
     expect((await call('PATCH', `/api/users/${mia.id}`, 'admin', { employeeId: emp.id })).status).toBe(200);
@@ -457,12 +460,18 @@ describe.skipIf(!url)('API', () => {
     expect((await command('mia', { type: 'addNote', date: '2026-10-24', text: 'back as manager' })).status).toBe(200);
 
     const phone = await phoneSignIn('0412000222');
-    expect(phone.body.user).toMatchObject({ id: mia.id, role: 'employee', accountRole: 'manager', phoneOnly: true });
+    expect(phone.body.user).toMatchObject({ id: mia.id, role: 'manager', employeeId: emp.id });
+    expect(phone.body.user.phoneOnly).toBeUndefined();
     sid.miaPhone = phone.cookie!;
-    const escalate = await call('POST', '/api/auth/profile', 'miaPhone', { role: 'manager' });
-    expect(escalate.status).toBe(403);
-    expect(escalate.body.error).toMatch(/email and password/);
-    expect((await call('GET', '/api/auth/me', 'miaPhone')).body.user.role).toBe('employee');
+    expect((await call('POST', '/api/auth/profile', 'miaPhone', { role: 'employee' })).body.user.role).toBe('employee');
+    expect((await call('POST', '/api/auth/profile', 'miaPhone', { role: 'manager' })).body.user.role).toBe('manager');
+
+    // An admin adds a staff member with only a mobile: they sign in with it, which verifies it.
+    expect((await call('POST', '/api/users', 'admin', { name: 'Sky', email: 'sky@example.test', role: 'supervisor', phone: '0412 000 333' })).status).toBe(200);
+    const sky = await phoneSignIn('0412000333');
+    expect(sky.body.user).toMatchObject({ name: 'Sky', role: 'supervisor', phone: '+61412000333' });
+    const listed = (await call('GET', '/api/users', 'admin')).body.find((u: { email: string }) => u.email === 'sky@example.test');
+    expect(listed).toMatchObject({ mobile: '+61412000333', phone: '+61412000333' });
   });
 
   it('gives employees their published periods from the window admins chose, and older ones on request', async () => {
@@ -578,6 +587,56 @@ describe.skipIf(!url)('API', () => {
     expect(((await call('GET', '/api/notifications', 'manager')).body as { id: string; read: boolean }[]).find((x) => x.id === n.id)!.read).toBe(false);
     await call('POST', '/api/notifications/read', 'manager', {});
     expect(((await call('GET', '/api/notifications', 'manager')).body as { read: boolean }[]).every((x) => x.read)).toBe(true);
+  });
+
+  it('has no password sign-in outside tests: everyone uses their mobile', async () => {
+    const prod = await buildApp({ db });
+    try {
+      const login = await prod.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'admin@example.test', password: 'test-password-1' } });
+      expect(login.statusCode).toBe(410);
+      expect(login.cookies.find((c) => c.name === 'sid')).toBeUndefined();
+      expect((await prod.inject({ method: 'POST', url: '/api/auth/password', payload: { current: 'test-password-1', next: 'something-new' }, cookies: { sid: sid.admin } })).statusCode).toBe(410);
+    } finally {
+      await prod.close();
+    }
+  });
+
+  it('makes people trained for a supervising position supervisors, and leaves roles set by hand alone', async () => {
+    const full = (await call('GET', '/api/state', 'admin')).body.data as AppData;
+    const linked = new Set(((await call('GET', '/api/users', 'admin')).body as { employeeId: string | null }[]).map((u) => u.employeeId));
+    const emp = full.employees.find((e) => e.active && !linked.has(e.id) && !e.skills.includes('pos_sup'))!;
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, phone: '0412 000 444' } })).status).toBe(200);
+    const first = await phoneSignIn('0412000444');
+    expect(first.body.user.role).toBe('employee');
+    const roleOf = async () => ((await call('GET', '/api/users', 'admin')).body as { employeeId: string; role: string }[]).find((u) => u.employeeId === emp.id)!.role;
+    // Trained as supervisor: the account becomes Supervisor; untrained again: back to Employee.
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, phone: '0412 000 444', skills: [...emp.skills, 'pos_sup'] } })).status).toBe(200);
+    expect(await roleOf()).toBe('supervisor');
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, phone: '0412 000 444' } })).status).toBe(200);
+    expect(await roleOf()).toBe('employee');
+    // A role set by an admin stays.
+    const user = ((await call('GET', '/api/users', 'admin')).body as { id: string; employeeId: string }[]).find((u) => u.employeeId === emp.id)!;
+    expect((await call('PATCH', `/api/users/${user.id}`, 'admin', { role: 'supervisor' })).status).toBe(200);
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, phone: '0412 000 444', notes: 'x' } })).status).toBe(200);
+    expect(await roleOf()).toBe('supervisor');
+  });
+
+  it('holds news for the next supervisor until their time, then pushes it and shows it', async () => {
+    const msg = { title: 'Held test', body: 'x', url: '/' };
+    const sup = ((await call('GET', '/api/auth/me', 'supervisor')).body.user) as { employeeId: string | null };
+    const target = sup.employeeId ?? 'emp_nobody';
+    if (!sup.employeeId) {
+      const u = ((await call('GET', '/api/users', 'admin')).body as { id: string; email: string }[]).find((x) => x.email === 'sam@example.test')!;
+      expect((await call('PATCH', `/api/users/${u.id}`, 'admin', { employeeId: target === 'emp_nobody' ? null : target })).status).toBe(200);
+    }
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    await saveStaffNotification(db, { employeeIds: [target] }, msg, 'sick', undefined, later);
+    const titles = async (who: string) => ((await call('GET', '/api/notifications', who)).body as { title: string }[]).map((n) => n.title);
+    expect(await titles('admin')).not.toContain('Held test');
+    expect(await releaseHeldNotifications(db)).toBe(0);
+    await db.query(`UPDATE staff_notifications SET deliver_at = now() - interval '1 minute' WHERE title = 'Held test'`);
+    expect(await releaseHeldNotifications(db)).toBe(1);
+    expect(await releaseHeldNotifications(db)).toBe(0);
   });
 
   it('locks sign-in after repeated wrong passwords', async () => {

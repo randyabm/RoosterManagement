@@ -206,7 +206,11 @@ export const useStore = create<Store>()((set) => {
 });
 
 /** Staff who get notifications in the app (not viewers or employees). */
-const staffRole = () => ['admin', 'manager', 'supervisor'].includes(useAuth.getState().user?.role ?? '');
+const staffRole = () => {
+  const u = useAuth.getState().user;
+  // Staff accounts get their news in any profile, the employee view included.
+  return ['admin', 'manager', 'supervisor'].includes(u?.accountRole ?? u?.role ?? '');
+};
 
 /** Live updates: reload when someone else changes the data. Returns a function that stops listening. */
 export function subscribeToChanges(myUserId: string): () => void {
