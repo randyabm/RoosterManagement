@@ -18,6 +18,20 @@ export interface DayAvailability {
   to?: HHmm;
 }
 
+export interface CourseBreak {
+  start: ISODate;
+  end: ISODate;
+  note?: string;
+}
+
+export interface StudentVisa {
+  /** Hours allowed in any Monday-start fortnight while studying (48 by default). */
+  maxHoursFortnight?: number;
+  /** Scheduled course breaks: no limit on these days. */
+  breaks: CourseBreak[];
+  visaExpiry?: ISODate;
+}
+
 export interface Employee {
   id: string;
   /** ID in the business's other systems (payroll, HR, rostering). Unique when set. */
@@ -32,8 +46,10 @@ export interface Employee {
   /** Custom per-employee overrides. */
   minHoursWeek?: number;
   maxHoursWeek?: number;
-  /** E.g. student visa: 48 hours per fortnight. */
+  /** A fixed cap per roster period. For student visas use `student`, which follows the visa rules. */
   maxHoursFortnight?: number;
+  /** Student visa holder: limited hours while their course is in session (see domain/student.ts). */
+  student?: StudentVisa;
   maxDaysWeek: number;
   /** Per-person exceptions to the contract-type rules (empty = use the contract rule). */
   ordinaryHoursWeek?: number;

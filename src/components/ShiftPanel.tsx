@@ -9,6 +9,7 @@ import { trainedFor } from '../domain/skills';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { formatPhone } from '../domain/phone';
+import { STUDENT_LIMIT } from '../domain/student';
 import { useCan } from '../store/auth';
 import { LoadBar } from './LoadBar';
 import { Badge, Button, ContractBadge, Drawer, Field, LazyInput } from './ui';
@@ -492,7 +493,15 @@ function CandidateCard({ c, best, hours, onAssign }: { c: Candidate; best?: bool
             </a>
           )}
         </div>
-        <Button size="sm" variant={flexible ? 'secondary' : 'primary'} onClick={onAssign}>
+        <Button
+          size="sm"
+          variant={flexible ? 'secondary' : 'primary'}
+          onClick={() => {
+            const visa = c.blockers.find((b) => b.startsWith(STUDENT_LIMIT));
+            if (visa && !confirm(`${c.employee.name} is on a student visa.\n\n${visa}.\n\nAssign anyway?`)) return;
+            onAssign();
+          }}
+        >
           {flexible ? 'Assign anyway' : 'Assign'}
         </Button>
       </div>

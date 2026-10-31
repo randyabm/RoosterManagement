@@ -1,11 +1,12 @@
 import { GraduationCap, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
-import { WEEKDAY_LONG, fmtHours, mondayOf, todayISO } from '../domain/dates';
+import { WEEKDAY_LONG, addDays, fmtHours, mondayOf, todayISO } from '../domain/dates';
 import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, shiftHours, weeklyMax, weeklyTarget } from '../domain/rules';
 import { PHONE_HELP, formatPhone, normalizePhone } from '../domain/phone';
 import { PALETTE } from '../domain/seed';
 import { limitedSlots, setWholePosition, skillLabel, toggleSlot, trainedSlots } from '../domain/skills';
-import type { ContractType, Employee, Position } from '../domain/types';
+import { STUDENT_DEFAULT_LIMIT, VISA_WARNING_DAYS, onCourseBreak, visaDaysLeft } from '../domain/student';
+import type { ContractType, CourseBreak, Employee, Position, StudentVisa } from '../domain/types';
 import { uid } from '../domain/uid';
 import { ImportExportButtons } from '../components/ImportWizard';
 import { LoadBar } from '../components/LoadBar';
@@ -130,6 +131,7 @@ export function EmployeesView() {
                     </td>
                     <td className="px-4 py-2.5">
                       <ContractBadge type={e.contractType} /> {!e.active && <Badge>Inactive</Badge>}
+                      {e.student && <StudentBadge e={e} today={today} />}
                     </td>
                     <td className="px-4 py-2.5 text-xs text-slate-600">
                       {e.contractType !== 'casual' && <div>Contract {fmtHours(weeklyTarget({ ...data, leaves: [] }, e, ws))}</div>}
@@ -306,7 +308,7 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
             <Field label="Weekly maximum (custom)" hint="Empty = default">
               <input type="number" min={0} step={0.5} value={e.maxHoursWeek ?? ''} onChange={(ev) => set({ maxHoursWeek: num(ev.target.value) })} />
             </Field>
-            <Field label="Fortnightly maximum" hint="e.g. student visa: 48h">
+            <Field label="Max hours per roster period" hint="Fixed cap; for visas use Student visa below">
               <input type="number" min={0} step={0.5} value={e.maxHoursFortnight ?? ''} onChange={(ev) => set({ maxHoursFortnight: num(ev.target.value) })} />
             </Field>
             <Field label="Max days per week">
@@ -339,6 +341,7 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={e.allowOvertime !== false} onChange={(ev) => set({ allowOvertime: ev.target.checked ? undefined : false })} /> Can be offered overtime
           </label>
+          <StudentSection e={e} set={set} />
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={e.active} onChange={(ev) => set({ active: ev.target.checked })} /> Active
           </label>
@@ -475,5 +478,77 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
         </div>
       </div>
     </Modal>
+  );
+}
+
+function StudentBadge({ e, today }: { e: Employee; today: string }) {
+  const left = visaDaysLeft(e, today);
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      <Badge>{onCourseBreak(e, today) ? 'Student · on break' : `Student · ${e.student!.maxHoursFortnight ?? STUDENT_DEFAULT_LIMIT}h/fn`}</Badge>
+      {left != null && left <= VISA_WARNING_DAYS && <Badge color="red">{left < 0 ? 'Visa expired' : `Visa ends in ${left}d`}</Badge>}
+    </div>
+  );
+}
+
+/** Student visa: hour limit while studying, course breaks without it, and when the visa expires. */
+function StudentSection({ e, set }: { e: Employee; set: (patch: Partial<Employee>) => void }) {
+  const st = e.student;
+  const today = todayISO();
+  const limit = st?.maxHoursFortnight ?? STUDENT_DEFAULT_LIMIT;
+  const update = (patch: Partial<StudentVisa>) => set({ student: { breaks: [], ...st, ...patch } });
+  const setBreak = (i: number, patch: Partial<CourseBreak>) => update({ breaks: st!.breaks.map((b, j) => (j === i ? { ...b, ...patch } : b)) });
+  const contractWeek = e.minHoursWeek ?? (e.contractType === 'casual' ? 0 : e.contractedHours);
+  const left = visaDaysLeft(e, today);
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-200 p-3">
+      <label className="flex items-center gap-2 text-sm font-medium">
+        <input type="checkbox" checked={!!st} onChange={(ev) => set({ student: ev.target.checked ? { breaks: [] } : undefined })} /> Student visa
+      </label>
+      {st && (
+        <>
+          <p className="text-[11px] text-slate-500">
+            While their course is in session they can work up to {limit}h in any fortnight starting on a Monday. On course breaks there is no limit and
+            only their contract applies.
+          </p>
+          {contractWeek * 2 > limit && (
+            <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-800">
+              Their contract ({fmtHours(contractWeek)}/week) is above the student limit. While studying, the limit comes first: rosters give them at most{' '}
+              {fmtHours(limit / 2)}/week, and that isn&apos;t counted as short of contract.
+            </p>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Hours per fortnight while studying">
+              <input type="number" min={1} step={0.5} value={limit} onChange={(ev) => update({ maxHoursFortnight: num(ev.target.value) })} />
+            </Field>
+            <Field label="Visa expires" hint={left == null ? 'Optional' : left < 0 ? 'Expired' : left <= VISA_WARNING_DAYS ? `In ${left} days` : undefined}>
+              <input
+                type="date"
+                value={st.visaExpiry ?? ''}
+                onChange={(ev) => update({ visaExpiry: ev.target.value || undefined })}
+                className={left != null && left <= VISA_WARNING_DAYS ? 'border-red-400' : ''}
+              />
+            </Field>
+          </div>
+          <div className="text-xs font-semibold text-slate-600">Course breaks (no limit)</div>
+          {st.breaks.length === 0 && <p className="text-xs text-slate-400">None yet. Add their semester breaks so rosters can give them more hours then.</p>}
+          {st.breaks.map((b, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-1.5">
+              <input type="date" value={b.start} onChange={(ev) => setBreak(i, { start: ev.target.value })} className="w-36" aria-label="Break starts" />
+              <span className="text-xs text-slate-400">→</span>
+              <input type="date" value={b.end} min={b.start} onChange={(ev) => setBreak(i, { end: ev.target.value })} className="w-36" aria-label="Break ends" />
+              <input value={b.note ?? ''} onChange={(ev) => setBreak(i, { note: ev.target.value || undefined })} placeholder="e.g. Summer break" className="min-w-0 flex-1" />
+              {b.start <= today && today <= b.end && <Badge color="green">Now</Badge>}
+              <Button size="sm" variant="ghost" onClick={() => update({ breaks: st.breaks.filter((_, j) => j !== i) })} aria-label="Remove break">
+                <Trash2 size={13} />
+              </Button>
+            </div>
+          ))}
+          <Button size="sm" onClick={() => update({ breaks: [...st.breaks, { start: today, end: addDays(today, 27) }] })}>
+            <Plus size={13} /> Add course break
+          </Button>
+        </>
+      )}
+    </div>
   );
 }

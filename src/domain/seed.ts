@@ -68,13 +68,13 @@ function employees(): Employee[] {
     { id: 'emp_emma', name: 'Emma Wilson', contractType: 'part_time' as const, contractedHours: 24, skills: ['pos_sup', 'pos_foh'], availability: only([0, 1, 2, 3, 4]), phone: '0456 444 555' },
     { id: 'emp_jack', name: 'Jack Thompson', contractType: 'part_time' as const, contractedHours: 20, skills: ['pos_bar', 'pos_foh'], phone: '0467 555 666' },
     { id: 'emp_aiko', name: 'Aiko Tanaka', contractType: 'part_time' as const, contractedHours: 16, skills: ['pos_kh', 'pos_cln'], phone: '0478 666 777' },
-    { id: 'emp_lucas', name: 'Lucas Silva', contractType: 'casual' as const, skills: ['pos_bar', 'pos_foh', 'pos_cln'], maxHoursFortnight: 48, notes: 'Student visa: max 48h per fortnight', phone: '0489 777 888' },
+    { id: 'emp_lucas', name: 'Lucas Silva', contractType: 'casual' as const, skills: ['pos_bar', 'pos_foh', 'pos_cln'], student: { breaks: [{ start: '2026-11-23', end: '2027-02-28', note: 'Summer break' }] }, notes: 'Student visa', phone: '0489 777 888' },
     { id: 'emp_chloe', name: 'Chloe Martin', contractType: 'casual' as const, skills: ['pos_foh', 'pos_kh'], maxHoursWeek: 25, availability: only([2, 3, 4, 5, 6]), phone: '0490 888 999' },
     { id: 'emp_noah', name: 'Noah Kim', contractType: 'casual' as const, skills: ['pos_chef', 'pos_kh'], availability: only([4, 5, 6]), phone: '0401 999 000' },
     { id: 'emp_isabella', name: 'Isabella Rossi', contractType: 'casual' as const, skills: ['pos_foh', 'pos_bar'], availability: only(ALL, '09:00', '22:00'), phone: '0402 123 456' },
     { id: 'emp_ethan', name: 'Ethan Brown', contractType: 'casual' as const, skills: ['pos_cln', 'pos_kh', 'pos_bar'], phone: '0403 234 567' },
     { id: 'emp_olivia', name: 'Olivia Davies', contractType: 'casual' as const, skills: ['pos_sup', 'pos_foh', 'pos_bar'], maxHoursWeek: 20, phone: '0404 345 678' },
-    { id: 'emp_diego', name: 'Diego Fernández', contractType: 'casual' as const, skills: ['pos_foh', 'pos_cln', 'pos_bar'], maxHoursFortnight: 48, notes: 'Student visa', phone: '0405 456 789' },
+    { id: 'emp_diego', name: 'Diego Fernández', contractType: 'casual' as const, skills: ['pos_foh', 'pos_cln', 'pos_bar'], student: { breaks: [], visaExpiry: '2027-03-31' }, notes: 'Student visa', phone: '0405 456 789' },
   ].map((p, i) => e(p, i));
 }
 

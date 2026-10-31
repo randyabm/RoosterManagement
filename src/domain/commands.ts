@@ -97,6 +97,18 @@ function withPhone(e: Employee): Employee {
   return { ...e, phone };
 }
 
+/** Course breaks in order, each with its end on or after its start. */
+function withStudent(e: Employee): Employee {
+  if (!e.student) return e;
+  const limit = e.student.maxHoursFortnight;
+  if (limit != null && !(limit > 0)) throw new CommandError('The student visa limit must be more than 0 hours');
+  for (const b of e.student.breaks) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(b.start) || !/^\d{4}-\d{2}-\d{2}$/.test(b.end)) throw new CommandError('Each course break needs a start and an end date');
+    if (b.end < b.start) throw new CommandError(`A course break ends before it starts (${b.start} → ${b.end})`);
+  }
+  return { ...e, student: { ...e.student, breaks: [...e.student.breaks].sort((a, b) => a.start.localeCompare(b.start)) } };
+}
+
 function assertUniqueExternalIds(list: { externalId?: string; name?: string; id: string }[], what: string) {
   const seen = new Map<string, string>();
   for (const x of list) {
@@ -173,7 +185,7 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     case 'setSettings':
       return done({ settings: { ...s.settings, ...cmd.patch } });
     case 'upsertEmployee': {
-      const employees = upsert(s.employees, normalizeSkillSlots(withPhone(cmd.employee), s.positions));
+      const employees = upsert(s.employees, normalizeSkillSlots(withStudent(withPhone(cmd.employee)), s.positions));
       assertUniqueExternalIds(employees, 'employee');
       return done({ employees });
     }

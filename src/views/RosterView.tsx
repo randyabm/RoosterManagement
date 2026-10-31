@@ -1,5 +1,6 @@
 import { CalendarDays, ChevronLeft, ChevronRight, Eraser, GitCompare, LayoutGrid, Send, Sheet, Sparkles, TriangleAlert, Users } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { STUDENT_LIMIT } from '../domain/student';
 import { addDays, fmtDay, fmtHours, fmtShort, inRange, periodStartFor, rangeDays, todayISO } from '../domain/dates';
 import type { GenerationReport } from '../domain/generator';
 import { latestVersion } from '../domain/history';
@@ -479,6 +480,8 @@ function QuickAssign({ employeeId, date, onClose }: { employeeId: string; date: 
                 variant={isOk(ev) ? 'primary' : 'secondary'}
                 disabled={ev.hard.length > 0}
                 onClick={() => {
+                  const visa = ev.soft.find((m) => m.startsWith(STUDENT_LIMIT));
+                  if (visa && !confirm(`${emp.name} is on a student visa.\n\n${visa}.\n\nAssign anyway?`)) return;
                   useStore.getState().assign(s.id, emp.id);
                   onClose();
                 }}

@@ -1,9 +1,22 @@
-import { addDays, diffDays, fmtDay, fmtHours, inRange, mondayOf } from './dates';
+import { addDays, diffDays, fmtDay, fmtHours, inRange, mondayOf, todayISO } from './dates';
 import { LEAVE_INFO, RosterIndex, maxConsecutiveDays, maxOvertimeWeek, leaveBlocksShift, sortShifts, timeLabel, weeklyMax, weeklyTarget } from './rules';
 import type { AppData, ISODate } from './types';
 import { trainedFor } from './skills';
+import { VISA_WARNING_DAYS, studyLimit, visaDaysLeft } from './student';
 
-export type IssueKind = 'uncovered' | 'leave_conflict' | 'trainer_missing' | 'overlap' | 'over_max' | 'overtime' | 'streak' | 'under_target' | 'skill' | 'rest';
+export type IssueKind =
+  | 'uncovered'
+  | 'leave_conflict'
+  | 'trainer_missing'
+  | 'overlap'
+  | 'over_max'
+  | 'overtime'
+  | 'streak'
+  | 'under_target'
+  | 'skill'
+  | 'rest'
+  | 'student_limit'
+  | 'visa';
 
 export interface Issue {
   kind: IssueKind;
@@ -25,6 +38,8 @@ export const ISSUE_LABEL: Record<IssueKind, string> = {
   under_target: 'Under contract hours',
   skill: 'Not trained',
   rest: 'Short rest',
+  student_limit: 'Student visa limit',
+  visa: 'Visa expiring',
 };
 
 export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
@@ -110,6 +125,30 @@ export function findIssues(data: AppData, periodStart: ISODate): Issue[] {
         runStart = i;
       }
     }
+    const studyMax = studyLimit(emp);
+    if (studyMax != null) {
+      // Every Monday-start fortnight that touches the period, including those reaching into the next or previous one.
+      for (let fs = addDays(mondayOf(periodStart), -7); fs <= periodEnd; fs = addDays(fs, 7)) {
+        const h = idx.studyHours(emp, fs);
+        if (h > studyMax + 0.01)
+          issues.push({
+            kind: 'student_limit',
+            severity: 'high',
+            text: `${emp.name}: ${fmtHours(h)} of study-time work in the fortnight ${fmtDay(fs)} → ${fmtDay(addDays(fs, 13))} / student visa limit ${fmtHours(studyMax)}`,
+            employeeId: emp.id,
+            date: fs,
+          });
+      }
+    }
+    const visaLeft = visaDaysLeft(emp, todayISO());
+    if (visaLeft != null && (visaLeft <= VISA_WARNING_DAYS || emp.student!.visaExpiry! <= periodEnd))
+      issues.push({
+        kind: 'visa',
+        severity: visaLeft < 0 || emp.student!.visaExpiry! <= periodEnd ? 'high' : 'medium',
+        text: `${emp.name}: student visa ${visaLeft < 0 ? 'expired' : 'expires'} ${fmtDay(emp.student!.visaExpiry!)}`,
+        employeeId: emp.id,
+        date: emp.student!.visaExpiry,
+      });
     if (emp.maxHoursFortnight != null) {
       const fort = idx.hoursBetween(emp.id, periodStart, addDays(periodEnd, 1));
       if (fort > emp.maxHoursFortnight + 0.01)

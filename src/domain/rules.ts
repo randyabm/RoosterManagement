@@ -1,6 +1,7 @@
-import { absoluteSpan, addDays, minutesOf, mondayOf, periodStartFor, spanMinutes, weekdayOf } from './dates';
+import { absoluteSpan, addDays, fmtHours, fmtShort, minutesOf, mondayOf, periodStartFor, spanMinutes, weekdayOf } from './dates';
 import type { AppData, ContractType, Employee, ISODate, Leave, LeaveType, Shift } from './types';
 import { trainedFor } from './skills';
+import { STUDENT_LIMIT, fortnightsAround, studentWeekCap, studying, studyLimit } from './student';
 
 export const CONTRACT_LABEL: Record<ContractType, string> = {
   full_time: 'Full time',
@@ -67,7 +68,10 @@ export function paidLeaveHoursInWeek(data: AppData, emp: Employee, weekStart: IS
 
 /** Hours the employee should get this week (their contract), net of paid leave. */
 export function weeklyTarget(data: AppData, emp: Employee, weekStart: ISODate): number {
-  const base = emp.minHoursWeek ?? (emp.contractType === 'casual' ? 0 : emp.contractedHours);
+  const contract = emp.minHoursWeek ?? (emp.contractType === 'casual' ? 0 : emp.contractedHours);
+  // While studying, the student visa limit comes before the contract.
+  const cap = studentWeekCap(emp, weekStart);
+  const base = cap == null ? contract : Math.min(contract, cap);
   return Math.max(0, base - paidLeaveHoursInWeek(data, emp, weekStart));
 }
 
@@ -169,6 +173,14 @@ export class RosterIndex {
   weekHours(empId: string, date: ISODate, ignore?: Set<string>): number {
     const ws = mondayOf(date);
     return this.hoursBetween(empId, ws, addDays(ws, 7), ignore);
+  }
+
+  /** A student's hours on study days (not course breaks) in the fortnight starting `windowStart`. */
+  studyHours(emp: Employee, windowStart: ISODate, ignore?: Set<string>): number {
+    const end = addDays(windowStart, 14);
+    let h = 0;
+    for (const s of this.shiftsOf(emp.id)) if (!ignore?.has(s.id) && s.date >= windowStart && s.date < end && studying(emp, s.date)) h += shiftHours(s);
+    return h;
   }
 
   periodHours(empId: string, date: ISODate, ignore?: Set<string>): number {
@@ -291,6 +303,16 @@ export class RosterIndex {
       const fort = this.periodHours(emp.id, shift.date, withId(ignore, shift.id)) + h;
       if (fort > emp.maxHoursFortnight + EPS)
         out.soft.push(`Would exceed fortnightly max (${emp.maxHoursFortnight}h)`);
+    }
+    const studyMax = studyLimit(emp);
+    if (studyMax != null && studying(emp, shift.date)) {
+      for (const fs of fortnightsAround(shift.date)) {
+        const fort = this.studyHours(emp, fs, withId(ignore, shift.id)) + h;
+        if (fort > studyMax + EPS) {
+          out.soft.push(`${STUDENT_LIMIT} (${fmtHours(fort)} of ${studyMax}h in the fortnight from ${fmtShort(fs)})`);
+          break;
+        }
+      }
     }
     if (emp.contractType !== 'casual' && week > target + EPS && week <= max + EPS)
       out.warnings.push('Additional hours above contract');
