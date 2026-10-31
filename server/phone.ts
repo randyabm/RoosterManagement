@@ -137,3 +137,62 @@ export async function confirmVerification(db: Db, userId: string, code: string):
   await db.query('DELETE FROM phone_codes WHERE user_id = $1', [userId]);
   return row.phone;
 }
+
+/**
+ * Sends a one-time code to `phone` for `key` ('setup', 'login:<challenge>'), replacing any earlier code for that key.
+ * With the gateway, the gateway creates and checks the code.
+ */
+export async function sendCode(db: Db, key: string, phone: string, userId: string | null): Promise<{ delivery: 'sent' | 'logged'; devCode?: string }> {
+  let code: string | null = null;
+  let delivery: 'sent' | 'logged';
+  if (smsGatewayConfigured()) {
+    try {
+      await smsGateway.sendOtp(phone, { template: `Your Roster Manager sign-in code is {code}. It expires in {minutes} minutes.`, ttlSeconds: CODE_MINUTES * 60 });
+    } catch (e) {
+      throw phoneErrorFrom(e);
+    }
+    delivery = 'sent';
+  } else {
+    code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    delivery = await sendSms(phone, `Your Roster Manager sign-in code is ${code}. It expires in ${CODE_MINUTES} minutes.`);
+  }
+  await db.query(
+    `INSERT INTO sms_codes (key, user_id, phone, code_hash, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))
+     ON CONFLICT (key) DO UPDATE SET user_id = EXCLUDED.user_id, phone = EXCLUDED.phone, code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, attempts = 0`,
+    [key, userId, phone, code ? hash(key, code) : null, CODE_MINUTES],
+  );
+  return { delivery, ...(code && process.env.NODE_ENV !== 'production' ? { devCode: code } : {}) };
+}
+
+/** Checks a code sent with `sendCode`; a right code is used up. */
+export async function checkCode(db: Db, key: string, code: string): Promise<{ userId: string | null; phone: string }> {
+  const row = (await db.query<{ user_id: string | null; phone: string; code_hash: string | null; expires_at: Date; attempts: number }>('SELECT * FROM sms_codes WHERE key = $1', [key])).rows[0];
+  if (!row || row.expires_at.getTime() < Date.now()) throw new PhoneError('The code has expired. Start again to get a new one.');
+  if (row.attempts >= 5) throw new PhoneError('Too many wrong codes. Start again to get a new one.');
+  const given = String(code ?? '').trim();
+  let ok: boolean;
+  let left: number | undefined;
+  if (row.code_hash == null) {
+    let check;
+    try {
+      check = await smsGateway.verifyOtp(row.phone, given);
+    } catch (e) {
+      throw phoneErrorFrom(e);
+    }
+    if (!check.valid && check.reason !== 'invalid_code') {
+      await db.query('DELETE FROM sms_codes WHERE key = $1', [key]);
+      throw new PhoneError(check.reason === 'too_many_attempts' ? 'Too many wrong codes. Start again to get a new one.' : 'The code has expired. Start again to get a new one.');
+    }
+    ok = check.valid;
+    left = check.attemptsRemaining;
+  } else {
+    ok = row.code_hash === hash(key, given);
+    left = 4 - row.attempts;
+  }
+  if (!ok) {
+    await db.query('UPDATE sms_codes SET attempts = attempts + 1 WHERE key = $1', [key]);
+    throw new PhoneError(`That code is not right.${left != null ? ` ${left} tries left.` : ''}`);
+  }
+  await db.query('DELETE FROM sms_codes WHERE key = $1 OR expires_at < now()', [key]);
+  return { userId: row.user_id, phone: row.phone };
+}

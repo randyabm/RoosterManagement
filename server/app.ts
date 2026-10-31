@@ -10,8 +10,9 @@ import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch
 import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
 import { interpretAbsence, providerInfo, tryInterpret } from './interpret';
 import { notificationsFor } from './notify';
-import { PhoneError, confirmVerification, maskPhone, normalizePhone, sendSmsTo, startVerification } from './phone';
+import { PhoneError, checkCode, confirmVerification, maskPhone, normalizePhone, sendCode, sendSmsTo, startVerification } from './phone';
 import { saveSubscription, sendPush, vapidKeys } from './push';
+import { LoginGuard, clientIp, isTrustedDevice, securityHeaders, trustDevice } from './security';
 import { visibleTo } from './visibility';
 
 export interface AppOptions {
@@ -22,6 +23,8 @@ export interface AppOptions {
 }
 
 const COOKIE = 'sid';
+/** Marks a browser that passed the SMS code at sign-in. */
+const DEVICE_COOKIE = 'dev';
 
 /** Documents people can upload: PDFs and photos of a certificate. */
 const DOCUMENT_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'];
@@ -68,9 +71,36 @@ export async function buildApp(opts: AppOptions) {
   });
   await tx(db, ensureMeta);
 
+  const headers = securityHeaders(process.env.NODE_ENV === 'production');
+  app.addHook('onSend', async (_req, reply) => {
+    for (const [k, v] of Object.entries(headers)) if (!reply.hasHeader(k)) reply.header(k, v);
+  });
+
   const sessionDays = opts.sessionDays ?? 14;
   const setSessionCookie = (reply: FastifyReply, token: string, expires: Date) =>
     reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure: !!opts.cookieSecure, expires });
+
+  const guard = new LoginGuard();
+  /** 429 while this address (or this account from this address) is locked out. */
+  const lockedOut = (req: FastifyRequest, reply: FastifyReply, account: string) => {
+    const minutes = guard.lockedFor(clientIp(req), account);
+    if (minutes) reply.code(429).send({ error: `Too many failed attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.` });
+    return minutes > 0;
+  };
+  const failed = (req: FastifyRequest, account: string) => {
+    if (guard.fail(clientIp(req), account)) req.log.warn({ ip: clientIp(req), account }, 'sign-in locked after repeated failures');
+    else req.log.info({ ip: clientIp(req), account }, 'sign-in failed');
+  };
+
+  /** Signs the user in; a browser that just passed the SMS code is remembered so it isn't asked again. */
+  const signIn = async (req: FastifyRequest, reply: FastifyReply, userId: string, trust: boolean) => {
+    const s = await createSession(db, userId, sessionDays);
+    setSessionCookie(reply, s.token, s.expires);
+    if (trust) {
+      const d = await trustDevice(db, userId, req.headers['user-agent']);
+      reply.setCookie(DEVICE_COOKIE, d.token, { path: '/api/auth', httpOnly: true, sameSite: 'strict', secure: !!opts.cookieSecure, expires: d.expires });
+    }
+  };
 
   const userCount = async () => Number((await db.query<{ n: string }>('SELECT count(*) AS n FROM users')).rows[0].n);
 
@@ -91,35 +121,94 @@ export async function buildApp(opts: AppOptions) {
     return { user, needsSetup: user ? false : (await userCount()) === 0 };
   });
 
-  /** First run only: creates the first admin account. */
-  app.post<{ Body: { name: string; email: string; password: string; demo?: boolean } }>('/api/auth/setup', async (req, reply) => {
-    const { name, email, password, demo } = req.body ?? ({} as never);
+  /**
+   * First run only: creates the first admin account. On a server with ADMIN_EMAIL set only that email can
+   * be the first admin, and with ADMIN_PHONE a code sent to that mobile is asked first (two calls: without
+   * `code` it sends the code, with `code` it creates the account).
+   */
+  app.post<{ Body: { name: string; email: string; password: string; demo?: boolean; code?: string } }>('/api/auth/setup', async (req, reply) => {
+    const { name, email, password, demo, code } = req.body ?? ({} as never);
     if (!name?.trim() || !email?.includes('@') || (password ?? '').length < 8)
       return reply.code(400).send({ error: 'Name, a valid email and a password of at least 8 characters are required' });
+    if ((await userCount()) > 0) return reply.code(409).send({ error: 'Setup already done' });
+    const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+    if (adminEmail && email.trim().toLowerCase() !== adminEmail) return reply.code(403).send({ error: 'This server is reserved for its owner. Use the admin email it was set up with.' });
+    const adminPhone = process.env.ADMIN_PHONE ? normalizePhone(process.env.ADMIN_PHONE) : null;
+    if (adminPhone) {
+      if (lockedOut(req, reply, 'setup')) return;
+      try {
+        if (!code) return { needsCode: true, phone: maskPhone(adminPhone), ...(await sendCode(db, 'setup', adminPhone, null)) };
+        await checkCode(db, 'setup', code);
+      } catch (e) {
+        if (e instanceof PhoneError) {
+          if (code) failed(req, 'setup');
+          return reply.code(400).send({ error: e.message });
+        }
+        throw e;
+      }
+    }
     const user = await tx(db, async (c) => {
       // Lock so two simultaneous setups can't both create an admin.
       await c.query('SELECT pg_advisory_xact_lock(1)');
       if (Number((await c.query<{ n: string }>('SELECT count(*) AS n FROM users')).rows[0].n) > 0) return null;
-      const u: User = { id: uid('usr'), email: email.trim().toLowerCase(), name: name.trim(), role: 'admin', active: true, employeeId: null, phone: null };
-      await c.query('INSERT INTO users (id, email, name, password_hash, role) VALUES ($1, $2, $3, $4, $5)', [u.id, u.email, u.name, await hashPassword(password), u.role]);
+      const u: User = { id: uid('usr'), email: email.trim().toLowerCase(), name: name.trim(), role: 'admin', active: true, employeeId: null, phone: adminPhone };
+      await c.query(
+        `INSERT INTO users (id, email, name, password_hash, role, phone, phone_verified_at) VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $6::text IS NULL THEN NULL ELSE now() END)`,
+        [u.id, u.email, u.name, await hashPassword(password), u.role, adminPhone],
+      );
       return u;
     });
     if (!user) return reply.code(409).send({ error: 'Setup already done' });
     if (demo) await runCommand({ type: 'resetDemo' }, user);
-    const s = await createSession(db, user.id, sessionDays);
-    setSessionCookie(reply, s.token, s.expires);
+    await signIn(req, reply, user.id, !!adminPhone);
     return { user };
   });
 
+  /**
+   * Password sign-in. People with a verified mobile also need a code by SMS the first time on each
+   * browser: the answer is then `{ needsCode, challenge }` and `/api/auth/login/verify` finishes it.
+   */
   app.post<{ Body: { email: string; password: string } }>('/api/auth/login', async (req, reply) => {
-    const { email, password } = req.body ?? ({} as never);
-    const row = (
-      await db.query<User & { password_hash: string }>(`SELECT ${USER_COLUMNS}, u.password_hash FROM users u WHERE u.email = $1`, [String(email ?? '').trim().toLowerCase()])
-    ).rows[0];
-    if (!row || !row.active || !(await verifyPassword(String(password ?? ''), row.password_hash))) return reply.code(401).send({ error: 'Wrong email or password' });
-    const s = await createSession(db, row.id, sessionDays);
-    setSessionCookie(reply, s.token, s.expires);
+    const { password } = req.body ?? ({} as never);
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    if (lockedOut(req, reply, email)) return;
+    const row = (await db.query<User & { password_hash: string }>(`SELECT ${USER_COLUMNS}, u.password_hash FROM users u WHERE u.email = $1`, [email])).rows[0];
+    if (!row || !row.active || !(await verifyPassword(String(password ?? ''), row.password_hash))) {
+      failed(req, email);
+      return reply.code(401).send({ error: 'Wrong email or password' });
+    }
+    guard.succeed(clientIp(req), email);
     const { password_hash: _, ...user } = row;
+    if (user.phone && !(await isTrustedDevice(db, user.id, req.cookies[DEVICE_COOKIE]))) {
+      const challenge = uid('lgn');
+      try {
+        const sent = await sendCode(db, `login:${challenge}`, user.phone, user.id);
+        return { needsCode: true, challenge, phone: maskPhone(user.phone), ...sent };
+      } catch (e) {
+        if (e instanceof PhoneError) return reply.code(503).send({ error: e.message });
+        throw e;
+      }
+    }
+    await signIn(req, reply, user.id, false);
+    return { user };
+  });
+
+  app.post<{ Body: { challenge: string; code: string } }>('/api/auth/login/verify', async (req, reply) => {
+    const key = `login:${String(req.body?.challenge ?? '')}`;
+    if (lockedOut(req, reply, key)) return;
+    let userId: string | null;
+    try {
+      ({ userId } = await checkCode(db, key, req.body?.code));
+    } catch (e) {
+      if (e instanceof PhoneError) {
+        failed(req, key);
+        return reply.code(400).send({ error: e.message });
+      }
+      throw e;
+    }
+    const user = (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.id = $1 AND u.active`, [userId])).rows[0];
+    if (!user) return reply.code(401).send({ error: 'This account is no longer active' });
+    await signIn(req, reply, user.id, true);
     return { user };
   });
 

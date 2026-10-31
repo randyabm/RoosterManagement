@@ -1,0 +1,53 @@
+# Production on Coolify: app + Postgres + its own Cloudflare tunnel (https://roster.randybeltran.xyz).
+# Nothing is published on the server's ports; the only way in is the tunnel.
+# Variables (in Coolify): POSTGRES_PASSWORD, APP_SECRET, CLOUDFLARE_TUNNEL_TOKEN, ADMIN_EMAIL, ADMIN_PHONE,
+# SMSGW_URL, SMSGW_API_KEY, SMSGW_WEBHOOK_SECRET, VAPID_SUBJECT; optional AI_* / ANTHROPIC_API_KEY.
+services:
+  roster-app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://roster:${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD}@roster-db:5432/roster
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: cloudflare
+      SESSION_DAYS: ${SESSION_DAYS:-14}
+      APP_SECRET: ${APP_SECRET:?define APP_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?define ADMIN_EMAIL}
+      ADMIN_PHONE: ${ADMIN_PHONE:?define ADMIN_PHONE}
+      SMSGW_URL: ${SMSGW_URL:?define SMSGW_URL}
+      SMSGW_API_KEY: ${SMSGW_API_KEY:?define SMSGW_API_KEY}
+      SMSGW_WEBHOOK_SECRET: ${SMSGW_WEBHOOK_SECRET:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
+      AI_PROVIDER: ${AI_PROVIDER:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_BASE_URL: ${AI_BASE_URL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      roster-db:
+        condition: service_healthy
+
+  roster-db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: roster
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?define POSTGRES_PASSWORD}
+      POSTGRES_DB: roster
+    volumes:
+      - roster-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U roster"]
+      interval: 5s
+      retries: 10
+
+  # Publishes https://roster.randybeltran.xyz -> roster-app:3000.
+  roster-tunnel:
+    image: cloudflare/cloudflared:2026.10.2
+    restart: unless-stopped
+    command: tunnel --no-autoupdate --url http://roster-app:3000 run --token ${CLOUDFLARE_TUNNEL_TOKEN:?define CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - roster-app
+
+volumes:
+  roster-db-data:

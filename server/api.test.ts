@@ -11,6 +11,8 @@ if (!process.env.TEST_DATABASE_URL && existsSync(envFile)) process.loadEnvFile(e
 const url = process.env.TEST_DATABASE_URL;
 // Tests use the built-in rules to read sick messages, never a paid AI service.
 process.env.SICK_INTERPRETER = 'rules';
+// Never text real phones from tests: the gateway is only used where a test stubs it.
+for (const k of ['SMSGW_URL', 'SMSGW_API_KEY', 'SMSGW_WEBHOOK_SECRET']) delete process.env[k];
 
 // API tests need Postgres (npm run db:up). They are skipped when no test database is configured.
 describe.skipIf(!url)('API', () => {
@@ -316,5 +318,38 @@ describe.skipIf(!url)('API', () => {
     const after = (await call('GET', '/api/state', 'admin')).body;
     expect(after.data.incidents.length).toBe(n + 8);
     expect(after.revision).toBe(before.revision + 8);
+  });
+
+  it('asks for an SMS code when someone with a verified mobile signs in on a new device', async () => {
+    const login = () => app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'emp@example.test', password: 'test-password-5' }, cookies });
+    let cookies: Record<string, string> = {};
+    const first = await login();
+    expect(first.json()).toMatchObject({ needsCode: true, phone: '+61412•••678' });
+    expect(first.cookies.find((c) => c.name === 'sid')).toBeUndefined();
+    const { challenge, devCode } = first.json();
+    const verify = (code: string) => app.inject({ method: 'POST', url: '/api/auth/login/verify', payload: { challenge, code } });
+    expect((await verify(devCode === '000000' ? '111111' : '000000')).json().error).toMatch(/not right/);
+    const ok = await verify(devCode);
+    expect(ok.json().user.email).toBe('emp@example.test');
+    expect((await verify(devCode)).statusCode).toBe(400); // used up
+    cookies = { dev: ok.cookies.find((c) => c.name === 'dev')!.value };
+    // The remembered browser goes straight in.
+    const again = await login();
+    expect(again.json().user.email).toBe('emp@example.test');
+    expect(again.cookies.find((c) => c.name === 'sid')).toBeDefined();
+  });
+
+  it('locks sign-in after repeated wrong passwords', async () => {
+    const attempt = (password: string) => call('POST', '/api/auth/login', undefined, { email: 'mia@example.test', password });
+    for (let i = 0; i < 5; i++) expect((await attempt('wrong-password')).status).toBe(401);
+    const locked = await attempt('test-password-2');
+    expect(locked.status).toBe(429);
+    expect(locked.body.error).toMatch(/Try again in 15 minutes/);
+  });
+
+  it('sends security headers', async () => {
+    const r = await app.inject({ method: 'GET', url: '/api/health' });
+    expect(r.headers['x-frame-options']).toBe('DENY');
+    expect(r.headers['x-content-type-options']).toBe('nosniff');
   });
 });

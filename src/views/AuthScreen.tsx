@@ -1,6 +1,6 @@
 import { CalendarClock } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { useAuth } from '../store/auth';
+import { useAuth, type CodeStep } from '../store/auth';
 import { Button, Field } from '../components/ui';
 
 /** Sign-in, first-run setup (creates the first admin), or a message when the API can't be reached. */
@@ -9,6 +9,9 @@ export function AuthScreen() {
   const [form, setForm] = useState({ name: '', email: '', password: '', demo: true });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set once the password is accepted and a code was sent by SMS.
+  const [codeStep, setCodeStep] = useState<CodeStep | null>(null);
+  const [code, setCode] = useState('');
   const setup = status === 'setup';
 
   // The API may still be starting (e.g. right after `npm run dev`): keep retrying quietly.
@@ -23,8 +26,13 @@ export function AuthScreen() {
     setBusy(true);
     setError(null);
     try {
-      if (setup) await useAuth.getState().setup(form.name, form.email, form.password, form.demo);
-      else await useAuth.getState().login(form.email, form.password);
+      const a = useAuth.getState();
+      if (codeStep) {
+        if (setup) await a.setup(form.name, form.email, form.password, form.demo, code);
+        else await a.verifyLogin(code);
+      } else {
+        setCodeStep(setup ? await a.setup(form.name, form.email, form.password, form.demo) : await a.login(form.email, form.password));
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -46,7 +54,34 @@ export function AuthScreen() {
             <Button onClick={() => void useAuth.getState().check()}>Try again</Button>
           </div>
         )}
-        {(status === 'login' || setup) && (
+        {(status === 'login' || setup) && codeStep && (
+          <form onSubmit={submit} className="space-y-3">
+            <p className="text-sm text-slate-600">
+              {setup ? 'To confirm it is you, we sent' : 'New device: we sent'} a 6-digit code by SMS to <span className="font-medium text-slate-900">{codeStep.phone}</span>.
+            </p>
+            <Field label="Code">
+              <input
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                autoFocus
+                required
+              />
+            </Field>
+            {codeStep.devCode && <p className="text-xs text-amber-700">No SMS service is set up (development): the code is {codeStep.devCode}.</p>}
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <Button type="submit" variant="primary" className="w-full" disabled={busy || code.length !== 6}>
+              {setup ? 'Create admin account' : 'Sign in'}
+            </Button>
+            <Button className="w-full" variant="ghost" onClick={() => (setCodeStep(null), setCode(''), setError(null))}>
+              Back
+            </Button>
+          </form>
+        )}
+        {(status === 'login' || setup) && !codeStep && (
           <form onSubmit={submit} className="space-y-3">
             {setup && <p className="text-sm text-slate-600">First run: create the admin account.</p>}
             {setup && (
