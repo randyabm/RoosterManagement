@@ -1,5 +1,6 @@
 import { mondayOf, periodStartFor, todayISO, addDays } from './dates';
 import { generateRoster } from './generator';
+import { normalizePhone } from './phone';
 import type { AppData, DayAvailability, Employee, Position, Settings, Weekday } from './types';
 
 const ALL: Weekday[] = [0, 1, 2, 3, 4, 5, 6];
@@ -56,6 +57,8 @@ function employees(): Employee[] {
     availability: allDays(),
     active: true,
     ...p,
+    // Stored like every other mobile (E.164); written locally below for readability.
+    phone: p.phone && (normalizePhone(p.phone) ?? p.phone),
   });
   return [
     { id: 'emp_sophie', name: 'Sophie Nguyen', contractType: 'full_time' as const, skills: ['pos_sup', 'pos_bar', 'pos_foh'], phone: '0412 345 678' },

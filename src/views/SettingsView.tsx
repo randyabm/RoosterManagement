@@ -19,6 +19,8 @@ export function SettingsView() {
   const fileRef = useRef<HTMLInputElement>(null);
   const user = useAuth((a) => a.user);
   const isAdmin = can.admin(user);
+  // Managers read the roster rules (only admins change them); supervisors and viewers don't need them.
+  const seesRules = isAdmin || user?.role === 'manager';
 
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -42,12 +44,13 @@ export function SettingsView() {
 
   return (
     <div className="max-w-3xl space-y-6">
-      <PageHeader title="Settings" subtitle="General roster rules, users and data." />
+      <PageHeader title="Settings" subtitle={seesRules ? 'General roster rules, users and data.' : 'Your account and notifications.'} />
       <AccountSection />
       <NotificationsCard hint="Get notified on this device when someone reports sick or doesn't show up, and when an offered shift is taken." />
       {isAdmin && <UsersSection />}
-      {!isAdmin && <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">Only admins can change the roster rules below.</p>}
+      {seesRules && !isAdmin && <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">Only admins can change the roster rules below.</p>}
 
+      {seesRules && (
       <fieldset disabled={!isAdmin} className="space-y-6">
 
       <section className="rounded-xl border border-slate-200 bg-white p-5">
@@ -149,10 +152,12 @@ export function SettingsView() {
       </section>
 
       </fieldset>
+      )}
 
 
       {isAdmin && <AiSettingsSection />}
 
+      {seesRules && (
       <section className="rounded-xl border border-slate-200 bg-white p-5">
         <h2 className="mb-1 text-sm font-semibold text-slate-900">Data</h2>
         <p className="mb-4 text-xs text-slate-500">Data is stored on the server and shared by every user. Export a backup any time; only admins can import or clear data.</p>
@@ -184,6 +189,7 @@ export function SettingsView() {
           </Button>
         </div>
       </section>
+      )}
     </div>
   );
 }

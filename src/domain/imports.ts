@@ -1,4 +1,5 @@
 import { leaveBlocksShift, CONTRACT_LABEL, LEAVE_INFO } from './rules';
+import { normalizePhone } from './phone';
 import { PALETTE } from './seed';
 import { skillLabel } from './skills';
 import type { AppData, ContractType, DayAvailability, Employee, ISODate, Leave, LeaveType, Position, PositionPriority, ShiftTemplate, Weekday } from './types';
@@ -435,7 +436,11 @@ export function previewEmployees(data: AppData, ctx: Ctx): Preview<Employee> {
     if (ext) e.externalId = ext;
     if (email) e.email = email;
     const phone = text(get('phone'));
-    if (phone) e.phone = phone;
+    if (phone) {
+      const p = normalizePhone(phone);
+      if (p) e.phone = p;
+      else warnings.push(`"${phone}" is not a valid mobile number — not imported`);
+    }
     attempt(() => {
       const t = parseContract(get('contractType'));
       if (t && t !== e.contractType) {

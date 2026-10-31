@@ -4,6 +4,7 @@ import { isPublished, periodEnd, versionsOf } from './history';
 import { addDays } from './dates';
 import { LEAVE_INFO, RosterIndex, leaveBlocksShift, shiftHours, timeLabel } from './rules';
 import { demoData, emptyData } from './seed';
+import { PHONE_HELP, normalizePhone } from './phone';
 import { normalizeSkillSlots, withNormalizedSkills } from './skills';
 import type {
   AppData,
@@ -87,6 +88,15 @@ export { DESTRUCTIVE_COMMANDS } from './permissions';
 export class CommandError extends Error {}
 
 /** External IDs identify records in other systems, so they must be unique. */
+/** Mobiles are kept in E.164 so sign-in and SMS find them whatever way they were typed. */
+function withPhone(e: Employee): Employee {
+  const raw = e.phone?.trim();
+  if (!raw) return { ...e, phone: undefined };
+  const phone = normalizePhone(raw);
+  if (!phone) throw new CommandError(`"${raw}" is not a valid mobile number (${PHONE_HELP})`);
+  return { ...e, phone };
+}
+
 function assertUniqueExternalIds(list: { externalId?: string; name?: string; id: string }[], what: string) {
   const seen = new Map<string, string>();
   for (const x of list) {
@@ -163,7 +173,7 @@ export function applyCommand(s: AppData, cmd: Command, ctx: CommandContext = {})
     case 'setSettings':
       return done({ settings: { ...s.settings, ...cmd.patch } });
     case 'upsertEmployee': {
-      const employees = upsert(s.employees, normalizeSkillSlots(cmd.employee, s.positions));
+      const employees = upsert(s.employees, normalizeSkillSlots(withPhone(cmd.employee), s.positions));
       assertUniqueExternalIds(employees, 'employee');
       return done({ employees });
     }

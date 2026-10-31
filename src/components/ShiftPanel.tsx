@@ -8,6 +8,7 @@ import type { LeaveType, Shift } from '../domain/types';
 import { trainedFor } from '../domain/skills';
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
+import { formatPhone } from '../domain/phone';
 import { useCan } from '../store/auth';
 import { LoadBar } from './LoadBar';
 import { Badge, Button, ContractBadge, Drawer, Field, LazyInput } from './ui';
@@ -120,7 +121,7 @@ export function ShiftPanel({ shiftId, onClose, onOpenShift }: { shiftId: string;
                   <ContractBadge type={emp.contractType} />
                   {emp.phone && (
                     <a className="inline-flex items-center gap-1 hover:text-blue-600" href={`tel:${emp.phone}`}>
-                      <Phone size={12} /> {emp.phone}
+                      <Phone size={12} /> {formatPhone(emp.phone)}
                     </a>
                   )}
                 </div>
@@ -487,7 +488,7 @@ function CandidateCard({ c, best, hours, onAssign }: { c: Candidate; best?: bool
           </div>
           {c.employee.phone && (
             <a className="mt-0.5 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-600" href={`tel:${c.employee.phone}`}>
-              <Phone size={11} /> {c.employee.phone}
+              <Phone size={11} /> {formatPhone(c.employee.phone)}
             </a>
           )}
         </div>

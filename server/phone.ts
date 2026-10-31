@@ -2,16 +2,7 @@ import { createHash, randomInt } from 'node:crypto';
 import type { Db } from './db';
 import { SmsGatewayError, smsGateway, smsGatewayConfigured } from './smsGateway';
 
-/**
- * Mobile numbers in E.164 (+61412345678). Australian local formats are accepted:
- * 0412 345 678, 61412345678, +61 412 345 678.
- */
-export function normalizePhone(input: string): string | null {
-  let p = String(input ?? '').replace(/[\s().-]/g, '');
-  if (/^04\d{8}$/.test(p)) p = `+61${p.slice(1)}`;
-  else if (/^614\d{8}$/.test(p)) p = `+${p}`;
-  return /^\+[1-9]\d{7,14}$/.test(p) ? p : null;
-}
+export { normalizePhone } from '../src/domain/phone';
 
 export const maskPhone = (p: string) => `${p.slice(0, -6)}•••${p.slice(-3)}`;
 

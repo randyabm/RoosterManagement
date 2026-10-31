@@ -1,4 +1,5 @@
 import { MessageSquare, Send } from 'lucide-react';
+import { formatPhone } from '../domain/phone';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
 import { fmtDay, toISO } from '../domain/dates';
@@ -77,7 +78,7 @@ export function MessagesView() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-slate-900">{c.name ?? c.phone}</span>
+                    <span className="truncate text-sm font-medium text-slate-900">{c.name ?? formatPhone(c.phone)}</span>
                     <span className="shrink-0 text-[11px] text-slate-400">{time(c.last.createdAt)}</span>
                   </div>
                   <div className="truncate text-xs text-slate-500">
@@ -119,7 +120,7 @@ function Conversation({ phone, name, messages, onSent }: { phone: string; name: 
       <header className="flex items-center gap-2 border-b border-slate-200 px-4 py-3">
         <MessageSquare size={15} className="text-slate-400" />
         <span className="text-sm font-semibold text-slate-900">{name ?? 'Unknown number'}</span>
-        <span className="text-xs text-slate-500">{phone}</span>
+        <span className="text-xs text-slate-500">{formatPhone(phone)}</span>
       </header>
       <ol className="flex flex-1 flex-col gap-2 overflow-y-auto p-4">
         {messages.map((m) => {

@@ -2,6 +2,7 @@ import { GraduationCap, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { WEEKDAY_LONG, fmtHours, mondayOf, todayISO } from '../domain/dates';
 import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, shiftHours, weeklyMax, weeklyTarget } from '../domain/rules';
+import { PHONE_HELP, formatPhone, normalizePhone } from '../domain/phone';
 import { PALETTE } from '../domain/seed';
 import { limitedSlots, setWholePosition, skillLabel, toggleSlot, trainedSlots } from '../domain/skills';
 import type { ContractType, Employee, Position } from '../domain/types';
@@ -15,6 +16,9 @@ import { useCan } from '../store/auth';
 
 /** Lowercase without accents, so "jose" finds "José". */
 const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+/** Both ways a mobile is written (0412… and +61412…), so either finds it. */
+const phoneDigits = (p: string) => `${formatPhone(p)} ${normalizePhone(p) ?? p}`.replace(/\D/g, '');
 
 const DEFAULT_HOURS: Record<ContractType, number> = { full_time: 38, part_time: 20, casual: 0 };
 
@@ -40,11 +44,12 @@ export function EmployeesView() {
   const [filter, setFilter] = useState<ContractType | 'all'>('all');
   const [query, setQuery] = useState('');
   const q = fold(query.trim());
+  const digits = query.replace(/\D/g, '');
   const pos = new Map(data.positions.map((p) => [p.id, p]));
   const today = todayISO();
   const list = data.employees
     .filter((e) => filter === 'all' || e.contractType === filter)
-    .filter((e) => !q || fold(e.name).includes(q) || fold(e.externalId ?? '').includes(q))
+    .filter((e) => !q || fold(e.name).includes(q) || fold(e.externalId ?? '').includes(q) || (digits.length >= 3 && !!e.phone && phoneDigits(e.phone).includes(digits)))
     .sort((a, b) => Number(b.active) - Number(a.active) || CONTRACT_RANK[a.contractType] - CONTRACT_RANK[b.contractType] || a.name.localeCompare(b.name));
 
   return (
@@ -71,7 +76,7 @@ export function EmployeesView() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
-            placeholder="Search employee"
+            placeholder="Search name, ID or mobile"
             className="w-56 text-sm"
             style={{ paddingLeft: 26, paddingRight: query ? 26 : undefined }}
           />
@@ -118,7 +123,7 @@ export function EmployeesView() {
                           <div className="font-medium text-slate-900">{e.name}</div>
                           <div className="text-xs text-slate-400">
                             {e.externalId && <span className="mr-2 font-mono text-slate-500">#{e.externalId}</span>}
-                            {e.phone}
+                            {e.phone && formatPhone(e.phone)}
                           </div>
                         </div>
                       </div>
@@ -178,7 +183,8 @@ function num(v: string): number | undefined {
 
 function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => void }) {
   const data = useData();
-  const [e, setE] = useState<Employee>(initial);
+  const [e, setE] = useState<Employee>(() => ({ ...initial, phone: initial.phone && formatPhone(initial.phone) }));
+  const phoneInvalid = !!e.phone?.trim() && !normalizePhone(e.phone);
   const exists = data.employees.some((x) => x.id === e.id);
   const set = (patch: Partial<Employee>) => setE((p) => ({ ...p, ...patch }));
   const rule = data.settings.contractRules[e.contractType];
@@ -225,7 +231,7 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
           </Button>
           <Button
             variant="primary"
-            disabled={!e.name.trim()}
+            disabled={!e.name.trim() || phoneInvalid}
             onClick={() => {
               useStore.getState().upsertEmployee({ ...e, name: e.name.trim() });
               onClose();
@@ -251,8 +257,16 @@ function EmployeeForm({ initial, onClose }: { initial: Employee; onClose: () => 
             <input value={e.externalId ?? ''} onChange={(ev) => set({ externalId: ev.target.value.trim() || undefined })} placeholder="e.g. E1001" />
           </Field>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Phone">
-              <input value={e.phone ?? ''} onChange={(ev) => set({ phone: ev.target.value || undefined })} />
+            <Field label="Mobile" hint={phoneInvalid ? undefined : PHONE_HELP}>
+              <input
+                type="tel"
+                value={e.phone ?? ''}
+                onChange={(ev) => set({ phone: ev.target.value || undefined })}
+                onBlur={() => e.phone && normalizePhone(e.phone) && set({ phone: formatPhone(e.phone) })}
+                placeholder="0412 345 678"
+                className={phoneInvalid ? 'border-red-400' : ''}
+              />
+              {phoneInvalid && <p className="mt-1 text-xs text-red-600">Not a valid mobile. {PHONE_HELP}.</p>}
             </Field>
             <Field label="Email">
               <input value={e.email ?? ''} onChange={(ev) => set({ email: ev.target.value || undefined })} />
