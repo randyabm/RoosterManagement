@@ -24,6 +24,23 @@ export const ROLE_INFO: Record<Role, string> = {
   viewer: 'Read only',
 };
 
+/** Staff roles each role may also work as, most powerful first. */
+const STAFF_PROFILES: Partial<Record<Role, Role[]>> = {
+  admin: ['admin', 'manager', 'supervisor'],
+  manager: ['manager', 'supervisor'],
+  supervisor: ['supervisor'],
+  viewer: ['viewer'],
+};
+
+/**
+ * The profiles a person can sign in as: their role and the staff roles below it, plus Employee when
+ * their account is linked to an employee record (a supervisor who also works shifts).
+ */
+export function profilesFor(role: Role, employeeId: string | null): Role[] {
+  if (role === 'employee') return ['employee'];
+  return [...(STAFF_PROFILES[role] ?? [role]), ...(employeeId ? (['employee'] as Role[]) : [])];
+}
+
 /** Commands that replace or wipe the whole dataset. */
 export const DESTRUCTIVE_COMMANDS: CommandType[] = ['importData', 'resetDemo', 'clearAll'];
 

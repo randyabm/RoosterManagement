@@ -4,7 +4,7 @@ import type { Db } from './db';
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 
-import type { Role } from '../src/domain/permissions';
+import { profilesFor, type Role } from '../src/domain/permissions';
 
 export { ROLES, type Role } from '../src/domain/permissions';
 
@@ -18,6 +18,10 @@ export interface User {
   employeeId: string | null;
   /** Verified mobile number (E.164), used to recognise messages from this person. */
   phone: string | null;
+  /** The account's own role when the session works as another profile (`role`). */
+  accountRole?: Role;
+  /** Signed in with only their mobile: only the Employee profile. */
+  phoneOnly?: true;
 }
 
 /** Columns that make up a `User`. */
@@ -42,10 +46,16 @@ export function newToken(): string {
   return randomBytes(32).toString('base64url');
 }
 
-export async function createSession(db: Db, userId: string, days: number): Promise<{ token: string; expires: Date }> {
+export async function createSession(db: Db, userId: string, days: number, phoneOnly = false): Promise<{ token: string; expires: Date }> {
   const token = newToken();
   const expires = new Date(Date.now() + days * 86_400_000);
-  await db.query('INSERT INTO sessions (token, user_id, expires_at) VALUES ($1, $2, $3)', [token, userId, expires]);
+  await db.query('INSERT INTO sessions (token, user_id, expires_at, acting_role, phone_only) VALUES ($1, $2, $3, $4, $5)', [
+    token,
+    userId,
+    expires,
+    phoneOnly ? 'employee' : null,
+    phoneOnly,
+  ]);
   // Opportunistic cleanup of expired sessions.
   await db.query('DELETE FROM sessions WHERE expires_at < now()');
   return { token, expires };
@@ -53,12 +63,24 @@ export async function createSession(db: Db, userId: string, days: number): Promi
 
 export async function userForToken(db: Db, token: string | undefined): Promise<User | null> {
   if (!token) return null;
-  const r = await db.query<User>(
-    `SELECT ${USER_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id
+  const r = await db.query<User & { acting_role: Role | null; phone_only: boolean }>(
+    `SELECT ${USER_COLUMNS}, s.acting_role, s.phone_only FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token = $1 AND s.expires_at > now() AND u.active`,
     [token],
   );
-  return r.rows[0] ?? null;
+  const row = r.rows[0];
+  if (!row) return null;
+  const { acting_role: acting, phone_only: phoneOnly, ...user } = row;
+  if (!phoneOnly) return asProfile(user, acting);
+  // A phone sign-in never reaches a staff profile, even if the account changed since.
+  const employee = asProfile(user, 'employee');
+  return employee.role === 'employee' ? { ...employee, phoneOnly: true } : null;
+}
+
+/** The user working as `profile`, when it is one of theirs; otherwise as their own role. */
+export function asProfile(user: User, profile: Role | null | undefined): User {
+  if (!profile || profile === user.role || !profilesFor(user.role, user.employeeId).includes(profile)) return user;
+  return { ...user, role: profile, accountRole: user.role };
 }
 
 

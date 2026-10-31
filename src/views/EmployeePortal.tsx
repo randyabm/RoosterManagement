@@ -1,4 +1,4 @@
-import { CalendarClock, CalendarPlus, FileText, LogOut, MessageSquareText, Sparkles, Thermometer, X } from 'lucide-react';
+import { CalendarClock, CalendarPlus, FileText, LogOut, MessageSquareText, Repeat2, Sparkles, Thermometer, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { addDays, diffDays, fmtDay, fmtHours, fmtShort, mondayOf, todayISO } from '../domain/dates';
 import { LEAVE_INFO, leaveBlocksShift, shiftHours, sortShifts } from '../domain/rules';
@@ -9,7 +9,7 @@ import { NotificationsCard } from '../components/NotificationsCard';
 import { PhoneCard } from '../components/PhoneCard';
 import { Badge, Button, Empty, Field, Modal } from '../components/ui';
 import { DOCUMENT_ACCEPT, fmtSize, uploadDocuments } from '../lib/documents';
-import { useAuth, type User } from '../store/auth';
+import { profilesOf, useAuth, type User } from '../store/auth';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { shiftCode } from './roster/SheetGrid';
@@ -49,6 +49,11 @@ export function EmployeePortal({ user }: { user: User }) {
               {me?.name ?? user.name} · {data.settings.businessName}
             </div>
           </div>
+          {profilesOf(user).length > 1 && (
+            <Button size="sm" variant="ghost" onClick={() => useAuth.getState().pickProfile()} title="Switch profile">
+              <Repeat2 size={14} /> <span className="hidden sm:inline">Switch profile</span>
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={() => void useAuth.getState().logout()}>
             <LogOut size={14} /> Sign out
           </Button>

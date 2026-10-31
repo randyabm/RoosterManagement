@@ -20,11 +20,11 @@ function RoleOptions() {
 }
 
 /** Employee records that don't have an account yet (plus the one already linked to this user). */
-function EmployeeOptions({ employees, users, current }: { employees: Employee[]; users: User[]; current?: string | null }) {
+function EmployeeOptions({ employees, users, current, none }: { employees: Employee[]; users: User[]; current?: string | null; none?: string }) {
   const taken = new Set(users.map((u) => u.employeeId).filter((id) => id && id !== current));
   return (
     <>
-      <option value="">— Choose employee —</option>
+      <option value="">{none ?? '— Choose employee —'}</option>
       {employees
         .filter((e) => e.active && !taken.has(e.id))
         .map((e) => (
@@ -118,17 +118,15 @@ export function UsersSection() {
                 </select>
               </td>
               <td className="py-2 pr-2">
-                {u.role === 'employee' ? (
+                {u.role !== 'viewer' && (
                   <select
                     value={u.employeeId ?? ''}
                     onChange={(e) => patch(u.id, { employeeId: e.target.value || null })}
-                    className={u.employeeId ? '' : 'border-amber-400'}
-                    title="The employee whose shifts this account sees"
+                    className={u.employeeId || u.role !== 'employee' ? '' : 'border-amber-400'}
+                    title={u.role === 'employee' ? 'The employee whose shifts this account sees' : 'Also works shifts: can sign in with the Employee profile too'}
                   >
-                    <EmployeeOptions employees={employees} users={users} current={u.employeeId} />
+                    <EmployeeOptions employees={employees} users={users} current={u.employeeId} none={u.role === 'employee' ? undefined : 'No employee profile'} />
                   </select>
-                ) : (
-                  u.employeeId && <span className="text-xs text-slate-400">{employees.find((e) => e.id === u.employeeId)?.name}</span>
                 )}
               </td>
               <td className="py-2 text-right">
@@ -195,7 +193,7 @@ function AddUserModal({ users, onClose, onAdded }: { users: User[]; onClose: () 
             disabled={!form.name.trim() || !form.email.includes('@') || form.password.length < 8 || (form.role === 'employee' && !form.employeeId)}
             onClick={async () => {
               try {
-                await api('/api/users', { ...form, employeeId: form.role === 'employee' ? form.employeeId : null });
+                await api('/api/users', { ...form, employeeId: form.role !== 'viewer' ? form.employeeId || null : null });
                 onAdded();
               } catch (e) {
                 setError((e as Error).message);
@@ -219,8 +217,11 @@ function AddUserModal({ users, onClose, onAdded }: { users: User[]; onClose: () 
             <RoleOptions />
           </select>
         </Field>
-        {form.role === 'employee' && (
-          <Field label="Employee" hint="They will see this person's shifts and report their sick leave">
+        {form.role !== 'viewer' && (
+          <Field
+            label="Employee"
+            hint={form.role === 'employee' ? "They will see this person's shifts and report their sick leave" : 'Optional: when they also work shifts, they can sign in as Employee too'}
+          >
             <select
               value={form.employeeId}
               onChange={(e) => {
@@ -228,7 +229,7 @@ function AddUserModal({ users, onClose, onAdded }: { users: User[]; onClose: () 
                 setForm({ ...form, employeeId: e.target.value, name: form.name || emp?.name || '', email: form.email || emp?.email || '' });
               }}
             >
-              <EmployeeOptions employees={employees} users={users} />
+              <EmployeeOptions employees={employees} users={users} none={form.role === 'employee' ? undefined : 'No employee profile'} />
             </select>
           </Field>
         )}

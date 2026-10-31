@@ -2,10 +2,10 @@ import cookie from '@fastify/cookie';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { CommandError, applyCommand, type Command } from '../src/domain/commands';
-import { canRun, readsAllDocuments, seesEverything } from '../src/domain/permissions';
+import { canRun, profilesFor, readsAllDocuments, seesEverything } from '../src/domain/permissions';
 import type { AppData, AttachmentRef } from '../src/domain/types';
 import { uid } from '../src/domain/uid';
-import { ROLES, USER_COLUMNS, createSession, hashPassword, userForToken, verifyPassword, type Role, type User } from './auth';
+import { ROLES, USER_COLUMNS, asProfile, createSession, hashPassword, newToken, userForToken, verifyPassword, type Role, type User } from './auth';
 import { tx, type Db } from './db';
 import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch } from './repo';
 import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
@@ -97,8 +97,8 @@ export async function buildApp(opts: AppOptions) {
   };
 
   /** Signs the user in; a browser that just passed the SMS code is remembered so it isn't asked again. */
-  const signIn = async (req: FastifyRequest, reply: FastifyReply, userId: string, trust: boolean) => {
-    const s = await createSession(db, userId, sessionDays);
+  const signIn = async (req: FastifyRequest, reply: FastifyReply, userId: string, trust: boolean, phoneOnly = false) => {
+    const s = await createSession(db, userId, sessionDays, phoneOnly);
     setSessionCookie(reply, s.token, s.expires);
     if (trust) {
       const d = await trustDevice(db, userId, req.headers['user-agent']);
@@ -219,6 +219,92 @@ export async function buildApp(opts: AppOptions) {
     if (!user) return reply.code(401).send({ error: 'This account is no longer active' });
     await signIn(req, reply, user.id, true);
     return { user };
+  });
+
+  /**
+   * Who signs in with this mobile: an account linked to an employee record with it verified, or the active
+   * employee record with it on file (with its account, or none yet). Staff with an employee record sign in by
+   * phone as Employee only; their staff profiles need the email, password and code.
+   */
+  const employeeForPhone = async (phone: string): Promise<{ user: User | null; employee: { id: string; name: string } } | null> => {
+    const verified = (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.phone = $1 AND u.phone_verified_at IS NOT NULL`, [phone])).rows[0];
+    if (verified) return verified.active && verified.employeeId ? { user: verified, employee: { id: verified.employeeId, name: verified.name } } : null;
+    const emps = (await db.query<{ id: string; name: string; phone: string | null }>(`SELECT id, name, data->>'phone' AS phone FROM employees WHERE active AND data->>'phone' <> ''`)).rows;
+    const emp = emps.find((e) => e.phone && normalizePhone(e.phone) === phone);
+    if (!emp) return null;
+    const user = (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.employee_id = $1`, [emp.id])).rows[0];
+    if (user && !user.active) return null;
+    return { user: user ?? null, employee: { id: emp.id, name: emp.name } };
+  };
+
+  /**
+   * Employee sign-in with only their mobile: a code by SMS, then `/api/auth/phone/verify`. The answer is the
+   * same whether or not the number belongs to someone, so numbers can't be probed; unknown numbers count as failures.
+   */
+  app.post<{ Body: { phone: string } }>('/api/auth/phone', async (req, reply) => {
+    const phone = normalizePhone(String(req.body?.phone ?? ''));
+    if (!phone) return reply.code(400).send({ error: 'Enter a valid mobile number.' });
+    const account = `phone:${phone}`;
+    if (lockedOut(req, reply, account)) return;
+    const challenge = uid('lgn');
+    const found = await employeeForPhone(phone);
+    if (!found) {
+      failed(req, account);
+      return { needsCode: true, challenge, phone: maskPhone(phone) };
+    }
+    try {
+      const sent = await sendCode(db, `phone:${challenge}`, phone, found.user?.id ?? null);
+      return { needsCode: true, challenge, phone: maskPhone(phone), ...sent };
+    } catch (e) {
+      if (e instanceof PhoneError) return reply.code(503).send({ error: e.message });
+      throw e;
+    }
+  });
+
+  app.post<{ Body: { challenge: string; code: string } }>('/api/auth/phone/verify', async (req, reply) => {
+    const key = `phone:${String(req.body?.challenge ?? '')}`;
+    if (lockedOut(req, reply, key)) return;
+    let phone: string;
+    try {
+      ({ phone } = await checkCode(db, key, req.body?.code));
+    } catch (e) {
+      if (e instanceof PhoneError) {
+        failed(req, key);
+        return reply.code(400).send({ error: e.message });
+      }
+      throw e;
+    }
+    // Looked up again: the account may have changed while the code was on its way.
+    const found = await employeeForPhone(phone);
+    if (!found) return reply.code(401).send({ error: 'This mobile can no longer sign in. Ask your manager.' });
+    let userId = found.user?.id;
+    if (!userId) {
+      // First sign-in of an employee without an account: one is made, linked to their record (no password).
+      userId = uid('usr');
+      await db.query('INSERT INTO users (id, email, name, password_hash, role, employee_id) VALUES ($1, $2, $3, $4, $5, $6)', [
+        userId,
+        `${found.employee.id}@phone.invalid`,
+        found.employee.name,
+        await hashPassword(newToken()),
+        'employee',
+        found.employee.id,
+      ]);
+    }
+    // The code proved the number is theirs.
+    await db.query('UPDATE users SET phone = $2, phone_verified_at = now() WHERE id = $1', [userId, phone]);
+    const user = asProfile((await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.id = $1`, [userId])).rows[0], 'employee');
+    await signIn(req, reply, user.id, false, true);
+    return { user: { ...user, phoneOnly: true } };
+  });
+
+  /** Switches the session to another of the person's profiles (see `profilesFor`). */
+  app.post<{ Body: { role: Role } }>('/api/auth/profile', { preHandler: requireUser }, async (req, reply) => {
+    const own = req.user!.accountRole ?? req.user!.role;
+    const role = req.body?.role;
+    if (!profilesFor(own, req.user!.employeeId).includes(role)) return reply.code(403).send({ error: 'That profile is not yours' });
+    if (req.user!.phoneOnly && role !== 'employee') return reply.code(403).send({ error: 'Sign in with your email and password to use this profile' });
+    await db.query('UPDATE sessions SET acting_role = $2 WHERE token = $1', [req.cookies[COOKIE], role === own ? null : role]);
+    return { user: await userForToken(db, req.cookies[COOKIE]) };
   });
 
   app.post('/api/auth/logout', async (req, reply) => {

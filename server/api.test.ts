@@ -401,6 +401,64 @@ describe.skipIf(!url)('API', () => {
     expect(again.cookies.find((c) => c.name === 'sid')).toBeDefined();
   });
 
+  /** Employees not linked to any account yet. */
+  const unlinkedEmployees = async () => {
+    const linked = new Set((await call('GET', '/api/users', 'admin')).body.map((u: { employeeId: string | null }) => u.employeeId));
+    return ((await call('GET', '/api/state', 'admin')).body.data.employees as Employee[]).filter((e) => e.active && !linked.has(e.id));
+  };
+  const phoneSignIn = async (phone: string) => {
+    const start = await call('POST', '/api/auth/phone', undefined, { phone });
+    const verify = await app.inject({ method: 'POST', url: '/api/auth/phone/verify', payload: { challenge: start.body.challenge, code: start.body.devCode ?? '000000' } });
+    return { start: start.body, status: verify.statusCode, body: verify.json(), cookie: verify.cookies.find((c) => c.name === 'sid')?.value };
+  };
+
+  it('signs an employee in with only their mobile, making their account the first time', async () => {
+    const [emp] = await unlinkedEmployees();
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, phone: '0412 000 111' } })).status).toBe(200);
+    const r = await phoneSignIn('+61 412 000 111');
+    expect(r.start).toMatchObject({ needsCode: true, phone: '+61412•••111' });
+    expect(r.status).toBe(200);
+    expect(r.body.user).toMatchObject({ role: 'employee', employeeId: emp.id, name: emp.name, phone: '+61412000111', phoneOnly: true });
+    sid.phoneEmp = r.cookie!;
+    expect((await call('GET', '/api/auth/me', 'phoneEmp')).body.user).toMatchObject({ role: 'employee', employeeId: emp.id });
+    // The second time the same account is used.
+    expect((await phoneSignIn('0412000111')).body.user.id).toBe(r.body.user.id);
+  });
+
+  it('answers the same for unknown mobiles and never signs them in', async () => {
+    const r = await phoneSignIn('0499 999 999');
+    expect(r.start).toMatchObject({ needsCode: true, phone: '+61499•••999' });
+    expect(r.start.devCode).toBeUndefined();
+    expect(r.status).toBe(400);
+    expect(r.cookie).toBeUndefined();
+    expect((await call('POST', '/api/auth/phone', undefined, { phone: 'abc' })).status).toBe(400);
+  });
+
+  it('lets staff who also work shifts choose their profile, but a phone sign-in is only Employee', async () => {
+    const [emp] = await unlinkedEmployees();
+    const mia = (await call('GET', '/api/users', 'admin')).body.find((u: { email: string }) => u.email === 'mia@example.test');
+    expect((await call('PATCH', `/api/users/${mia.id}`, 'admin', { employeeId: emp.id })).status).toBe(200);
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, phone: '0412 000 222' } })).status).toBe(200);
+
+    const login = await call('POST', '/api/auth/login', undefined, { email: 'mia@example.test', password: 'test-password-2' });
+    expect(login.body.user).toMatchObject({ role: 'manager', employeeId: emp.id });
+    sid.mia = login.cookie!;
+    const asEmployee = await call('POST', '/api/auth/profile', 'mia', { role: 'employee' });
+    expect(asEmployee.body.user).toMatchObject({ role: 'employee', accountRole: 'manager' });
+    expect((await command('mia', { type: 'addNote', date: '2026-10-24', text: 'x' })).status).toBe(403);
+    expect((await call('POST', '/api/auth/profile', 'mia', { role: 'admin' })).status).toBe(403);
+    expect((await call('POST', '/api/auth/profile', 'mia', { role: 'manager' })).body.user.role).toBe('manager');
+    expect((await command('mia', { type: 'addNote', date: '2026-10-24', text: 'back as manager' })).status).toBe(200);
+
+    const phone = await phoneSignIn('0412000222');
+    expect(phone.body.user).toMatchObject({ id: mia.id, role: 'employee', accountRole: 'manager', phoneOnly: true });
+    sid.miaPhone = phone.cookie!;
+    const escalate = await call('POST', '/api/auth/profile', 'miaPhone', { role: 'manager' });
+    expect(escalate.status).toBe(403);
+    expect(escalate.body.error).toMatch(/email and password/);
+    expect((await call('GET', '/api/auth/me', 'miaPhone')).body.user.role).toBe('employee');
+  });
+
   it('locks sign-in after repeated wrong passwords', async () => {
     const attempt = (password: string) => call('POST', '/api/auth/login', undefined, { email: 'mia@example.test', password });
     for (let i = 0; i < 5; i++) expect((await attempt('wrong-password')).status).toBe(401);

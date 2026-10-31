@@ -1,8 +1,8 @@
-import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
+import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LogOut, Repeat2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
 import { useEffect, useMemo, type ComponentType } from 'react';
 import { periodStartFor, todayISO } from './domain/dates';
 import { findIssues } from './domain/issues';
-import { useAuth, type User } from './store/auth';
+import { profilesOf, useAuth, type User } from './store/auth';
 import { useData } from './store/hooks';
 import { subscribeToChanges, useStore } from './store/useStore';
 import { AuthScreen } from './views/AuthScreen';
@@ -115,6 +115,15 @@ function Shell({ user }: { user: User }) {
             <div className="truncate text-xs font-medium text-slate-800">{user.name}</div>
             <div className="text-[10px] capitalize text-slate-400">{user.role}</div>
           </div>
+          {profilesOf(user).length > 1 && (
+            <button
+              onClick={() => useAuth.getState().pickProfile()}
+              className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              title="Switch profile"
+            >
+              <Repeat2 size={15} /> <span className={wide('md:inline')}>Switch profile</span>
+            </button>
+          )}
           <button
             onClick={() => void useAuth.getState().logout()}
             className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900"
