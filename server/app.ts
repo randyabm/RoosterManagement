@@ -10,7 +10,7 @@ import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch
 import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
 import { interpretAbsence, providerInfo, tryInterpret } from './interpret';
 import { notificationsFor } from './notify';
-import { PhoneError, confirmVerification, maskPhone, normalizePhone, startVerification } from './phone';
+import { PhoneError, confirmVerification, maskPhone, normalizePhone, sendSmsTo, startVerification } from './phone';
 import { saveSubscription, sendPush, vapidKeys } from './push';
 import { visibleTo } from './visibility';
 
@@ -225,8 +225,11 @@ export async function buildApp(opts: AppOptions) {
       return { revision: await bumpRevision(c), patch: visible, result, notifications: notificationsFor(command, before, after, result, user) };
     });
     if (out.revision != null) hub.broadcast({ revision: out.revision, by: user.id, command: command.type });
-    // Push notifications go out after the change is saved, without holding up the response.
-    for (const n of out.notifications) void sendPush(db, n.to, n.message);
+    // Notifications go out after the change is saved, without holding up the response.
+    for (const n of out.notifications) {
+      void sendPush(db, n.to, n.message);
+      if (n.sms) void sendSmsTo(db, n.to, n.sms);
+    }
     const { notifications: _, ...response } = out;
     return response;
   }

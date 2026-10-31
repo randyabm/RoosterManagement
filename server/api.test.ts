@@ -221,6 +221,34 @@ describe.skipIf(!url)('API', () => {
     expect((await call('POST', '/api/me/phone/verify', 'supervisor', { code: other.body.devCode })).body.error).toMatch(/another account/);
   });
 
+  it('verifies through the SMS gateway when it is configured', async () => {
+    const calls: { path: string; body: { to: string; code?: string; template?: string } }[] = [];
+    const reply = (status: number, body: object) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    vi.stubEnv('SMSGW_URL', 'https://sms-gateway.example.test/');
+    vi.stubEnv('SMSGW_API_KEY', 'sk_test');
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      const body = JSON.parse(String(init.body));
+      calls.push({ path, body });
+      expect(new Headers(init.headers).get('authorization')).toBe('Bearer sk_test');
+      if (path === '/v1/otp/send') return calls.filter((c) => c.path === path).length > 1 ? reply(429, { error: { code: 'otp_cooldown', message: 'Espera 18 s' } }) : reply(202, { id: 'otp_1', expiresAt: '' });
+      return reply(200, body.code === '482913' ? { valid: true } : { valid: false, reason: 'invalid_code', attemptsRemaining: 3 });
+    });
+    try {
+      const start = await call('POST', '/api/me/phone', 'supervisor', { phone: '0498 765 432' });
+      expect(start.body).toEqual({ phone: '+61498•••432', delivery: 'sent' });
+      expect(calls[0]).toMatchObject({ path: '/v1/otp/send', body: { to: '+61498765432' } });
+      expect(calls[0].body.template).toContain('{code}');
+      expect((await call('POST', '/api/me/phone', 'supervisor', { phone: '0498 765 432' })).body.error).toBe('Espera 18 s');
+      expect((await call('POST', '/api/me/phone/verify', 'supervisor', { code: '000000' })).body.error).toMatch(/not right.*3 tries left/);
+      expect((await call('POST', '/api/me/phone/verify', 'supervisor', { code: '482913' })).body.phone).toBe('+61498765432');
+      expect(calls.at(-1)).toMatchObject({ path: '/v1/otp/verify', body: { to: '+61498765432', code: '482913' } });
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('reads the days from a free-text sick message', async () => {
     const r = await call('POST', '/api/me/sick/interpret', 'employee', { text: 'Estoy enfermo, no voy hoy ni mañana', today: '2026-10-29' });
     expect(r.status).toBe(200);

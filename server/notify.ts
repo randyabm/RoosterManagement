@@ -7,11 +7,19 @@ import type { Audience, PushMessage } from './push';
 
 const STAFF: Audience['roles'] = ['admin', 'manager', 'supervisor'];
 
+/** A push notification; with `sms`, people in the audience with a verified mobile also get that text by SMS. */
+export interface Notification {
+  to: Audience;
+  message: PushMessage;
+  sms?: string;
+}
+
 /**
- * The push notifications a command should trigger: absences go to the people who cover them,
+ * The notifications a command should trigger: absences go to the people who cover them,
  * offers go to the employees offered the shift, and employees hear about their own roster changes.
+ * Only messages for one person's own shifts go by SMS too.
  */
-export function notificationsFor(command: Command, before: AppData, after: AppData, result: unknown, user: User): { to: Audience; message: PushMessage }[] {
+export function notificationsFor(command: Command, before: AppData, after: AppData, result: unknown, user: User): Notification[] {
   const name = (id?: string | null) => after.employees.find((e) => e.id === id)?.name ?? 'Someone';
   const position = (x: Shift) => after.positions.find((p) => p.id === x.positionId)?.name ?? 'Shift';
   const where = (x: Shift) => `${position(x)} · ${fmtDay(x.date)} ${x.start}–${x.end}`;
@@ -54,7 +62,13 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
     case 'offerShift': {
       const x = after.shifts.find((s) => s.id === command.shiftId);
       if (!x?.offer) return [];
-      return [{ to: { employeeIds: x.offer.to }, message: { title: 'Shift available', body: `${where(x)} — tap to accept or decline`, url: '/', tag: `offer-${x.id}` } }];
+      return [
+        {
+          to: { employeeIds: x.offer.to },
+          message: { title: 'Shift available', body: `${where(x)} — tap to accept or decline`, url: '/', tag: `offer-${x.id}` },
+          sms: `Roster: shift available — ${where(x)}. Open the app to accept or decline.`,
+        },
+      ];
     }
     case 'acceptOffer': {
       const x = after.shifts.find((s) => s.id === command.shiftId);
@@ -68,7 +82,13 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
       const x = after.shifts.find((s) => s.id === id);
       const prev = shiftBefore(id);
       if (!x?.employeeId || prev?.employeeId === x.employeeId) return [];
-      return [{ to: { employeeIds: [x.employeeId], except: user.id }, message: { title: 'New shift for you', body: where(x), url: '/', tag: `shift-${x.id}` } }];
+      return [
+        {
+          to: { employeeIds: [x.employeeId], except: user.id },
+          message: { title: 'New shift for you', body: where(x), url: '/', tag: `shift-${x.id}` },
+          sms: `Roster: new shift for you — ${where(x)}.`,
+        },
+      ];
     }
     case 'publish': {
       const end = addDays(command.periodStart, after.settings.periodDays - 1);
