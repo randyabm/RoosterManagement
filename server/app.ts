@@ -9,7 +9,7 @@ import { addDays, todayISO } from '../src/domain/dates';
 import { periodEnd, periodOf } from '../src/domain/history';
 import { portalSettings } from '../src/domain/portal';
 import { uid } from '../src/domain/uid';
-import { ROLES, USER_COLUMNS, createSession, hashPassword, newToken, userForToken, verifyPassword, type Role, type User } from './auth';
+import { ROLES, USER_COLUMNS, createSession, hashPassword, newToken, renewSession, userForToken, verifyPassword, type Role, type User } from './auth';
 import { tx, type Db } from './db';
 import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch } from './repo';
 import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
@@ -91,7 +91,7 @@ export async function buildApp(opts: AppOptions) {
     for (const [k, v] of Object.entries(headers)) if (!reply.hasHeader(k)) reply.header(k, v);
   });
 
-  const sessionDays = opts.sessionDays ?? 14;
+  const sessionDays = opts.sessionDays ?? 90;
   const setSessionCookie = (reply: FastifyReply, token: string, expires: Date) =>
     reply.setCookie(COOKIE, token, { path: '/', httpOnly: true, sameSite: 'lax', secure: !!opts.cookieSecure, expires });
 
@@ -119,9 +119,15 @@ export async function buildApp(opts: AppOptions) {
 
   const userCount = async () => Number((await db.query<{ n: string }>('SELECT count(*) AS n FROM users')).rows[0].n);
 
+  /** A session in use doesn't expire: people who open the app now and then never sign in again. */
+  const keepSession = async (req: FastifyRequest, reply: FastifyReply) => {
+    const expires = await renewSession(db, req.cookies[COOKIE], sessionDays);
+    if (expires) setSessionCookie(reply, req.cookies[COOKIE]!, expires);
+  };
   const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
     req.user = (await userForToken(db, req.cookies[COOKIE])) ?? undefined;
     if (!req.user) return reply.code(401).send({ error: 'Not signed in' });
+    await keepSession(req, reply);
   };
   /** Staff who handle the day (not viewers: messages can be about people's health). */
   const requireStaff = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -141,8 +147,9 @@ export async function buildApp(opts: AppOptions) {
   app.get('/api/health', async () => ({ ok: true }));
 
   // ---------- Auth ----------
-  app.get('/api/auth/me', async (req) => {
+  app.get('/api/auth/me', async (req, reply) => {
     const user = await userForToken(db, req.cookies[COOKIE]);
+    if (user) await keepSession(req, reply);
     return { user, needsSetup: user ? false : (await userCount()) === 0 };
   });
 
@@ -255,11 +262,19 @@ export async function buildApp(opts: AppOptions) {
     return { user: user ?? null, employee: { id: emp.id, name: emp.name } };
   };
 
+  /** The PIN of the account behind this mobile, when this browser passed its SMS code before. */
+  const pinOnThisDevice = async (req: FastifyRequest, userId: string): Promise<string | null> => {
+    if (!(await isTrustedDevice(db, userId, req.cookies[DEVICE_COOKIE]))) return null;
+    return (await db.query<{ pin_hash: string | null }>('SELECT pin_hash FROM users WHERE id = $1', [userId])).rows[0]?.pin_hash ?? null;
+  };
+
   /**
    * Sign-in for everyone: their mobile and a code by SMS, then `/api/auth/phone/verify`. The answer is the
    * same whether or not the number belongs to someone, so numbers can't be probed; unknown numbers count as failures.
+   * On a browser that passed this person's code before and with a PIN set, it asks for the PIN instead
+   * (`/api/auth/phone/pin`) and sends nothing; `sms` asks for a code anyway (a forgotten PIN).
    */
-  app.post<{ Body: { phone: string } }>('/api/auth/phone', async (req, reply) => {
+  app.post<{ Body: { phone: string; sms?: boolean } }>('/api/auth/phone', async (req, reply) => {
     const phone = normalizePhone(String(req.body?.phone ?? ''));
     if (!phone) return reply.code(400).send({ error: 'Enter a valid mobile number.' });
     const account = `phone:${phone}`;
@@ -270,6 +285,7 @@ export async function buildApp(opts: AppOptions) {
       failed(req, account);
       return { needsCode: true, challenge, phone: maskPhone(phone) };
     }
+    if (found.user && !req.body?.sms && (await pinOnThisDevice(req, found.user.id))) return { needsPin: true, phone: maskPhone(phone) };
     try {
       const sent = await sendCode(db, `phone:${challenge}`, phone, found.user?.id ?? null);
       return { needsCode: true, challenge, phone: maskPhone(phone), ...sent };
@@ -325,9 +341,39 @@ export async function buildApp(opts: AppOptions) {
       if ((e as { code?: string }).code === '23505') return reply.code(409).send({ error: 'That number is already linked to another account. Ask your manager.' });
       throw e;
     }
-    const user = (await db.query<User>(`SELECT ${USER_COLUMNS} FROM users u WHERE u.id = $1`, [userId])).rows[0];
-    await signIn(req, reply, user.id, false);
-    return { user };
+    const user = (await db.query<User & { pinSet: boolean }>(`SELECT ${USER_COLUMNS}, u.pin_hash IS NOT NULL AS "pinSet" FROM users u WHERE u.id = $1`, [userId])).rows[0];
+    const { pinSet, ...rest } = user;
+    // This browser is remembered: next time the PIN is enough.
+    await signIn(req, reply, rest.id, true);
+    return { user: rest, pinSet };
+  });
+
+  /** Sign-in with the PIN, only on a browser that passed this person's SMS code before. */
+  app.post<{ Body: { phone: string; pin: string } }>('/api/auth/phone/pin', async (req, reply) => {
+    const phone = normalizePhone(String(req.body?.phone ?? ''));
+    if (!phone) return reply.code(400).send({ error: 'Enter a valid mobile number.' });
+    const account = `phone:${phone}`;
+    if (lockedOut(req, reply, account)) return;
+    const found = await accountForPhone(phone);
+    const hash = found?.user ? await pinOnThisDevice(req, found.user.id) : null;
+    if (!found?.user || !hash || !(await verifyPassword(String(req.body?.pin ?? ''), hash))) {
+      failed(req, account);
+      return reply.code(400).send({ error: 'Wrong PIN.' });
+    }
+    guard.succeed(clientIp(req), account);
+    await signIn(req, reply, found.user.id, false);
+    return { user: found.user };
+  });
+
+  /** Sets (or changes) the signed-in person's PIN: 6 digits. */
+  app.post<{ Body: { pin: string } }>('/api/auth/pin', { preHandler: requireUser }, async (req, reply) => {
+    const pin = String(req.body?.pin ?? '');
+    if (!/^\d{6}$/.test(pin)) return reply.code(400).send({ error: 'The PIN must be 6 digits.' });
+    if (/^(\d)\1{5}$/.test(pin) || '0123456789'.includes(pin) || '9876543210'.includes(pin)) {
+      return reply.code(400).send({ error: 'Too easy to guess: avoid repeated or consecutive digits.' });
+    }
+    await db.query('UPDATE users SET pin_hash = $2 WHERE id = $1', [req.user!.id, await hashPassword(pin)]);
+    return { ok: true };
   });
 
   /** Switches the session to another of the person's profiles (see `profilesFor`). */

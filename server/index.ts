@@ -19,7 +19,7 @@ if (applied.length) console.log(`Applied migrations: ${applied.join(', ')}`);
 const app = await buildApp({
   db,
   cookieSecure: process.env.COOKIE_SECURE === 'true',
-  sessionDays: Number(process.env.SESSION_DAYS ?? 14),
+  sessionDays: Number(process.env.SESSION_DAYS ?? 90),
   logger: true,
   smsPollSeconds: Number(process.env.SMSGW_POLL_SECONDS ?? 0),
   reminders: true,

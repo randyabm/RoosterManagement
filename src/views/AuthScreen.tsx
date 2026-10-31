@@ -5,7 +5,8 @@ import { profilesOf, useAuth, type CodeStep } from '../store/auth';
 import { Button, Field } from '../components/ui';
 
 /**
- * Sign-in (everyone: their mobile and a code by SMS), first-run setup (creates the first admin), the profile
+ * Sign-in (everyone: their mobile and a code by SMS, or their PIN on a device that passed the code before),
+ * the offer to set a PIN after a code, first-run setup (creates the first admin), the profile
  * picker for people with more than one profile, or a message when the API can't be reached.
  */
 export function AuthScreen() {
@@ -17,6 +18,8 @@ export function AuthScreen() {
   // Set once a code was sent by SMS.
   const [codeStep, setCodeStep] = useState<CodeStep | null>(null);
   const [code, setCode] = useState('');
+  // Asked for a code because the PIN was forgotten: offer to set a new one after it.
+  const [forgot, setForgot] = useState(false);
   const setup = status === 'setup';
 
   // The API may still be starting (e.g. right after `npm run dev`): keep retrying quietly.
@@ -35,7 +38,8 @@ export function AuthScreen() {
       if (setup) {
         if (codeStep) await a.setup(form.name, form.email, phone, form.demo, code);
         else setCodeStep(await a.setup(form.name, form.email, phone, form.demo));
-      } else if (codeStep) await a.verifyPhoneLogin(code);
+      } else if (codeStep?.pin) await a.pinLogin(phone, code);
+      else if (codeStep) await a.verifyPhoneLogin(code, forgot);
       else setCodeStep(await a.phoneLogin(phone));
     } catch (err) {
       setError((err as Error).message);
@@ -43,6 +47,22 @@ export function AuthScreen() {
       setBusy(false);
     }
   };
+
+  /** Forgotten PIN: a code by SMS instead. */
+  const textCode = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setCodeStep(await useAuth.getState().phoneLogin(phone, true));
+      setForgot(true);
+      setCode('');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const back = () => (setCodeStep(null), setCode(''), setError(null), setForgot(false));
 
   const signingIn = status === 'login' || setup;
 
@@ -54,6 +74,7 @@ export function AuthScreen() {
           <div className="text-lg font-bold text-slate-900">Roster Manager</div>
         </div>
         {status === 'profile' && <ProfilePicker />}
+        {status === 'pin' && <CreatePin />}
         {status === 'loading' && <p className="text-sm text-slate-500">Connecting…</p>}
         {status === 'offline' && (
           <div className="space-y-3 text-sm text-slate-600">
@@ -61,7 +82,37 @@ export function AuthScreen() {
             <Button onClick={() => void useAuth.getState().check()}>Try again</Button>
           </div>
         )}
-        {signingIn && codeStep && (
+        {signingIn && codeStep?.pin && (
+          <form onSubmit={submit} className="space-y-3">
+            <p className="text-sm text-slate-600">
+              Enter your PIN for <span className="font-medium text-slate-900">{codeStep.phone}</span>.
+            </p>
+            <Field label="PIN">
+              <input
+                type="password"
+                inputMode="numeric"
+                autoComplete="current-password"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="••••••"
+                autoFocus
+                required
+              />
+            </Field>
+            {error && <p className="text-sm text-red-600">{error}</p>}
+            <Button type="submit" variant="primary" className="w-full" disabled={busy || code.length !== 6}>
+              Sign in
+            </Button>
+            <Button className="w-full" variant="ghost" disabled={busy} onClick={() => void textCode()}>
+              Forgot your PIN? Text me a code
+            </Button>
+            <Button className="w-full" variant="ghost" onClick={back}>
+              Back
+            </Button>
+          </form>
+        )}
+        {signingIn && codeStep && !codeStep.pin && (
           <form onSubmit={submit} className="space-y-3">
             <p className="text-sm text-slate-600">
               {setup ? 'To confirm it is you, we sent' : 'If this number is registered, we sent'} a 6-digit code by SMS to{' '}
@@ -84,7 +135,7 @@ export function AuthScreen() {
             <Button type="submit" variant="primary" className="w-full" disabled={busy || code.length !== 6}>
               {setup ? 'Create admin account' : 'Sign in'}
             </Button>
-            <Button className="w-full" variant="ghost" onClick={() => (setCodeStep(null), setCode(''), setError(null))}>
+            <Button className="w-full" variant="ghost" onClick={back}>
               Back
             </Button>
           </form>
@@ -120,6 +171,50 @@ export function AuthScreen() {
         )}
       </div>
     </div>
+  );
+}
+
+/** After signing in with a code: a PIN for next time on this device, so no code has to be texted. */
+function CreatePin() {
+  const [pin, setPin] = useState('');
+  const [again, setAgain] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const finish = async (value: string | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await useAuth.getState().finishPin(value);
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (pin !== again) return setError("The PINs don't match.");
+    void finish(pin);
+  };
+  const digits = (set: (v: string) => void) => (e: { target: { value: string } }) => set(e.target.value.replace(/\D/g, ''));
+  return (
+    <form onSubmit={submit} className="space-y-3">
+      <p className="text-sm text-slate-600">
+        Create a 6-digit PIN. Next time you sign in on this device, you'll use it instead of waiting for a code.
+      </p>
+      <Field label="New PIN">
+        <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={pin} onChange={digits(setPin)} placeholder="••••••" autoFocus required />
+      </Field>
+      <Field label="Repeat PIN">
+        <input type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} value={again} onChange={digits(setAgain)} placeholder="••••••" required />
+      </Field>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      <Button type="submit" variant="primary" className="w-full" disabled={busy || pin.length !== 6 || again.length !== 6}>
+        Save PIN
+      </Button>
+      <Button className="w-full" variant="ghost" disabled={busy} onClick={() => void finish(null)}>
+        Not now
+      </Button>
+    </form>
   );
 }
 

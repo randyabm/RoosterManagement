@@ -61,6 +61,21 @@ export async function createSession(db: Db, userId: string, days: number, phoneO
   return { token, expires };
 }
 
+/**
+ * Keeps a session in use from expiring: pushes its expiry back to `days` from now, at most once a day.
+ * Returns the new expiry, or null when nothing changed.
+ */
+export async function renewSession(db: Db, token: string | undefined, days: number): Promise<Date | null> {
+  if (!token) return null;
+  const expires = new Date(Date.now() + days * 86_400_000);
+  const r = await db.query('UPDATE sessions SET expires_at = $2 WHERE token = $1 AND expires_at > now() AND expires_at < $3', [
+    token,
+    expires,
+    new Date(expires.getTime() - 86_400_000),
+  ]);
+  return r.rowCount ? expires : null;
+}
+
 export async function userForToken(db: Db, token: string | undefined): Promise<User | null> {
   if (!token) return null;
   const r = await db.query<User & { acting_role: Role | null; phone_only: boolean }>(

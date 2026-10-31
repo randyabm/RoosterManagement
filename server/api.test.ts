@@ -434,6 +434,51 @@ describe.skipIf(!url)('API', () => {
     expect((await phoneSignIn('0412000111')).body.user.id).toBe(r.body.user.id);
   });
 
+  it('signs in with a PIN, without texting a code, only on a device that passed the code before', async () => {
+    const [emp] = await unlinkedEmployees();
+    expect((await command('admin', { type: 'upsertEmployee', employee: { ...emp, phone: '0412 000 555' } })).status).toBe(200);
+    const post = (url: string, payload: object, cookies: Record<string, string> = {}) => app.inject({ method: 'POST', url, payload, cookies });
+    const first = await phoneSignIn('0412000555');
+    expect(first.body.pinSet).toBe(false);
+    const sidCookie = first.cookie!;
+
+    // Passing the code remembers the browser; a PIN is set while signed in.
+    const start = await post('/api/auth/phone', { phone: '0412000555' });
+    const verify = await post('/api/auth/phone/verify', { challenge: start.json().challenge, code: start.json().devCode });
+    const device = { dev: verify.cookies.find((c) => c.name === 'dev')!.value };
+    expect((await post('/api/auth/pin', { pin: '111111' }, { sid: sidCookie })).statusCode).toBe(400);
+    expect((await post('/api/auth/pin', { pin: '123456' }, { sid: sidCookie })).statusCode).toBe(400);
+    expect((await post('/api/auth/pin', { pin: '4821' }, { sid: sidCookie })).statusCode).toBe(400);
+    expect((await post('/api/auth/pin', { pin: '482193' })).statusCode).toBe(401);
+    expect((await post('/api/auth/pin', { pin: '482193' }, { sid: sidCookie })).statusCode).toBe(200);
+
+    // On that device: asked for the PIN, nothing texted.
+    const again = await post('/api/auth/phone', { phone: '0412000555' }, device);
+    expect(again.json()).toEqual({ needsPin: true, phone: '+61412•••555' });
+    expect((await post('/api/auth/phone/pin', { phone: '0412000555', pin: '000000' }, device)).statusCode).toBe(400);
+    const ok = await post('/api/auth/phone/pin', { phone: '0412 000 555', pin: '482193' }, device);
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().user).toMatchObject({ employeeId: emp.id });
+    expect(ok.cookies.find((c) => c.name === 'sid')).toBeDefined();
+    // A forgotten PIN: a code anyway, and the answer says a PIN is set.
+    expect((await post('/api/auth/phone', { phone: '0412000555', sms: true }, device)).json()).toMatchObject({ needsCode: true });
+    expect((await phoneSignIn('0412000555')).body.pinSet).toBe(true);
+
+    // Anywhere else the PIN is useless: a code is texted, and the PIN is refused.
+    expect((await post('/api/auth/phone', { phone: '0412000555' })).json()).toMatchObject({ needsCode: true });
+    expect((await post('/api/auth/phone/pin', { phone: '0412000555', pin: '482193' })).statusCode).toBe(400);
+  });
+
+  it('keeps a session in use from expiring', async () => {
+    await db.query("UPDATE sessions SET expires_at = now() + interval '2 days' WHERE token = $1", [sid.phoneEmp]);
+    const me = await call('GET', '/api/auth/me', 'phoneEmp');
+    expect(me.cookie).toBe(sid.phoneEmp);
+    const left = (await db.query<{ days: number }>('SELECT extract(day FROM expires_at - now())::int AS days FROM sessions WHERE token = $1', [sid.phoneEmp])).rows[0];
+    expect(left.days).toBeGreaterThanOrEqual(89);
+    // Renewed at most once a day.
+    expect((await call('GET', '/api/auth/me', 'phoneEmp')).cookie).toBeUndefined();
+  });
+
   it('answers the same for unknown mobiles and never signs them in', async () => {
     const r = await phoneSignIn('0499 999 999');
     expect(r.start).toMatchObject({ needsCode: true, phone: '+61499•••999' });

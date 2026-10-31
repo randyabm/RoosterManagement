@@ -23,23 +23,29 @@ export interface User {
 /** Profiles this person can work as now (e.g. Admin and Employee). */
 export const profilesOf = (u: User): Role[] => (u.phoneOnly ? ['employee'] : profilesFor(u.accountRole ?? u.role, u.employeeId));
 
-/** A sign-in or setup waiting for the code sent by SMS. */
+/** A sign-in or setup waiting for the code sent by SMS, or (`pin`) for the person's PIN on a device they used before. */
 export interface CodeStep {
   phone: string;
   /** Only in development without an SMS gateway. */
   devCode?: string;
+  pin?: true;
 }
 
 type CodeAnswer = CodeStep & { needsCode: true; challenge?: string };
+type PinAnswer = { needsPin: true; phone: string };
 
 interface Auth {
-  /** 'profile': signed in, choosing which profile to work as. */
-  status: 'loading' | 'setup' | 'login' | 'profile' | 'ready' | 'offline';
+  /** 'profile': signed in, choosing which profile to work as. 'pin': signed in by SMS, offered to set a PIN. */
+  status: 'loading' | 'setup' | 'login' | 'pin' | 'profile' | 'ready' | 'offline';
   user: User | null;
   check(): Promise<void>;
-  /** Sign-in for everyone: sends a code by SMS to their mobile. */
-  phoneLogin(phone: string): Promise<CodeStep>;
-  verifyPhoneLogin(code: string): Promise<void>;
+  /** Sign-in for everyone: sends a code by SMS to their mobile, or asks for their PIN on a device they used before. */
+  phoneLogin(phone: string, sms?: boolean): Promise<CodeStep>;
+  /** `newPin`: offer to set the PIN even if there is one (it was forgotten). */
+  verifyPhoneLogin(code: string, newPin?: boolean): Promise<void>;
+  pinLogin(phone: string, pin: string): Promise<void>;
+  /** Sets the PIN (null: not now), then carries on into the app. */
+  finishPin(pin: string | null): Promise<void>;
   setup(name: string, email: string, phone: string, demo: boolean, code?: string): Promise<CodeStep | null>;
   /** Works as another of the person's profiles. */
   chooseProfile(role: Role): Promise<void>;
@@ -66,15 +72,24 @@ export const useAuth = create<Auth>()((set) => ({
       set({ status: 'offline' });
     }
   },
-  phoneLogin: async (phone) => {
-    const r = await api<CodeAnswer>('/api/auth/phone', { phone });
+  phoneLogin: async (phone, sms) => {
+    const r = await api<CodeAnswer | PinAnswer>('/api/auth/phone', { phone, sms });
+    if ('needsPin' in r) return { phone: r.phone, pin: true };
     challenge = r.challenge ?? null;
     return { phone: r.phone, devCode: r.devCode };
   },
-  verifyPhoneLogin: async (code) => {
-    const { user } = await api<{ user: User }>('/api/auth/phone/verify', { challenge, code });
+  verifyPhoneLogin: async (code, newPin) => {
+    const { user, pinSet } = await api<{ user: User; pinSet: boolean }>('/api/auth/phone/verify', { challenge, code });
     challenge = null;
+    set({ user, status: pinSet && !newPin ? afterSignIn(user) : 'pin' });
+  },
+  pinLogin: async (phone, pin) => {
+    const { user } = await api<{ user: User }>('/api/auth/phone/pin', { phone, pin });
     set({ user, status: afterSignIn(user) });
+  },
+  finishPin: async (pin) => {
+    if (pin) await api('/api/auth/pin', { pin });
+    set((a) => ({ status: a.user ? afterSignIn(a.user) : 'login' }));
   },
   setup: async (name, email, phone, demo, code) => {
     const r = await api<{ user: User } | CodeAnswer>('/api/auth/setup', { name, email, phone, demo, code });

@@ -72,9 +72,9 @@ export class LoginGuard {
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
-export const TRUST_DAYS = 30;
+export const TRUST_DAYS = 180;
 
-/** Whether this browser passed the SMS code for this user recently. */
+/** Whether this browser passed the SMS code for this user recently (it may then sign in with their PIN). */
 export async function isTrustedDevice(db: Db, userId: string, token: string | undefined): Promise<boolean> {
   if (!token) return false;
   return ((await db.query('SELECT 1 FROM trusted_devices WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()', [sha(token), userId])).rowCount ?? 0) > 0;
