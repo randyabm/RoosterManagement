@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { ISODate } from '../domain/types';
 
-export type View = 'roster' | 'planning' | 'log' | 'history' | 'employees' | 'positions' | 'recurring' | 'leave' | 'holidays' | 'settings';
+export type View = 'roster' | 'planning' | 'log' | 'history' | 'employees' | 'positions' | 'recurring' | 'leave' | 'holidays' | 'messages' | 'settings';
 export type RosterMode = 'positions' | 'employees' | 'sheet' | 'day' | 'compare';
 export type SheetDetail = 'compact' | 'detailed';
 
@@ -26,7 +26,7 @@ interface Ui {
 export const useUi = create<Ui>()((set) => ({
   view: 'roster',
   periodStart: null,
-  rosterMode: 'positions',
+  rosterMode: 'sheet',
   sheetDetail: 'compact',
   navCollapsed: false,
   setView: (view) => set({ view }),

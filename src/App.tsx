@@ -1,4 +1,4 @@
-import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LogOut, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
+import { Briefcase, CalendarClock, CalendarCog, CalendarHeart, CalendarRange, ClipboardList, History, LogOut, MessageSquare, PanelLeftClose, PanelLeftOpen, Plane, Repeat, Settings as SettingsIcon, Users, X } from 'lucide-react';
 import { useEffect, useMemo, type ComponentType } from 'react';
 import { periodStartFor, todayISO } from './domain/dates';
 import { findIssues } from './domain/issues';
@@ -12,6 +12,7 @@ import { HistoryView } from './views/HistoryView';
 import { HolidaysView } from './views/HolidaysView';
 import { PlanningView } from './views/PlanningView';
 import { LogView } from './views/LogView';
+import { MessagesView } from './views/MessagesView';
 import { EmployeesView } from './views/EmployeesView';
 import { LeaveView } from './views/LeaveView';
 import { PositionsView } from './views/PositionsView';
@@ -31,6 +32,7 @@ const NAV: { id: View; label: string; icon: ComponentType<{ size?: number }> }[]
   { id: 'positions', label: 'Positions', icon: Briefcase },
   { id: 'recurring', label: 'Fixed shifts', icon: Repeat },
   { id: 'leave', label: 'Leave', icon: Plane },
+  { id: 'messages', label: 'Messages', icon: MessageSquare },
   { id: 'holidays', label: 'Public holidays', icon: CalendarHeart },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
@@ -58,7 +60,8 @@ export default function App() {
 
 function Shell({ user }: { user: User }) {
   const current = useUi((u) => u.view);
-  const nav = NAV.filter((n) => user.role !== 'supervisor' || !PLANNING_ONLY.includes(n.id));
+  // Messages can be about people's health, so viewers don't see them.
+  const nav = NAV.filter((n) => (user.role !== 'supervisor' || !PLANNING_ONLY.includes(n.id)) && (user.role !== 'viewer' || n.id !== 'messages'));
   const view = nav.some((n) => n.id === current) ? current : 'roster';
   const setView = useUi((u) => u.setView);
   const collapsed = useUi((u) => u.navCollapsed);
@@ -133,6 +136,7 @@ function Shell({ user }: { user: User }) {
         {view === 'recurring' && <RecurringView />}
         {view === 'leave' && <LeaveView />}
         {view === 'holidays' && <HolidaysView />}
+        {view === 'messages' && <MessagesView />}
         {view === 'settings' && <SettingsView />}
       </main>
     </div>

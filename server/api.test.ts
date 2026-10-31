@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -12,7 +13,7 @@ const url = process.env.TEST_DATABASE_URL;
 // Tests use the built-in rules to read sick messages, never a paid AI service.
 process.env.SICK_INTERPRETER = 'rules';
 // Never text real phones from tests: the gateway is only used where a test stubs it.
-for (const k of ['SMSGW_URL', 'SMSGW_API_KEY', 'SMSGW_WEBHOOK_SECRET']) delete process.env[k];
+for (const k of ['SMSGW_URL', 'SMSGW_API_KEY', 'SMSGW_WEBHOOK_SECRET', 'SMSGW_POLL_SECONDS']) delete process.env[k];
 
 // API tests need Postgres (npm run db:up). They are skipped when no test database is configured.
 describe.skipIf(!url)('API', () => {
@@ -245,6 +246,67 @@ describe.skipIf(!url)('API', () => {
       expect((await call('POST', '/api/me/phone/verify', 'supervisor', { code: '000000' })).body.error).toMatch(/not right.*3 tries left/);
       expect((await call('POST', '/api/me/phone/verify', 'supervisor', { code: '482913' })).body.phone).toBe('+61498765432');
       expect(calls.at(-1)).toMatchObject({ path: '/v1/otp/verify', body: { to: '+61498765432', code: '482913' } });
+    } finally {
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('takes sick reports by SMS through the gateway webhook, confirmed with YES', async () => {
+    const sent: { to: string; body: string }[] = [];
+    vi.stubEnv('SMSGW_URL', 'https://sms-gateway.example.test');
+    vi.stubEnv('SMSGW_API_KEY', 'sk_test');
+    vi.stubEnv('SMSGW_WEBHOOK_SECRET', 'whsec_test');
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      sent.push(body);
+      return new Response(JSON.stringify({ id: `msg_out_${sent.length}` }), { status: 202, headers: { 'content-type': 'application/json' } });
+    });
+    const sign = (raw: string, secret = 'whsec_test') => 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex');
+    const hook = (data: object, secret?: string) => {
+      const raw = JSON.stringify({ event: 'sms.received', data: { direction: 'inbound', status: 'received', createdAt: new Date().toISOString(), ...data }, timestamp: '' });
+      return app.inject({ method: 'POST', url: '/api/webhooks/sms', payload: raw, headers: { 'content-type': 'application/json', 'x-smsgw-signature': sign(raw, secret) } });
+    };
+    const statusOf = async (id: string) => (await db.query<{ status: string }>('SELECT status FROM sms_messages WHERE id = $1', [id])).rows[0]?.status;
+    const until = async (check: () => Promise<boolean>) => {
+      for (let i = 0; i < 100 && !(await check()); i++) await new Promise((r) => setTimeout(r, 20));
+    };
+    try {
+      expect((await hook({ id: 'in_bad', phone: '+61412345678', body: 'hola' }, 'wrong')).statusCode).toBe(401);
+
+      // The employee's verified number (0412 345 678), written in the gateway's own format.
+      expect((await hook({ id: 'in_1', phone: '0412345678', body: 'Estoy enfermo, no puedo ir hoy ni mañana' })).statusCode).toBe(200);
+      await until(async () => (await statusOf('in_1')) === 'awaiting');
+      expect(await statusOf('in_1')).toBe('awaiting');
+      await until(async () => sent.length === 1);
+      expect(sent[0].to).toBe('+61412345678');
+      expect(sent[0].body).toMatch(/^Roster: baja por enfermedad .* Responde SI/);
+
+      // Webhook retries are ignored.
+      await hook({ id: 'in_1', phone: '0412345678', body: 'Estoy enfermo, no puedo ir hoy ni mañana' });
+      expect(sent).toHaveLength(1);
+
+      const employeeId = (await call('GET', '/api/auth/me', 'employee')).body.user.employeeId;
+      const leavesBefore = (await db.query('SELECT 1 FROM leaves WHERE employee_id = $1', [employeeId])).rowCount!;
+      await hook({ id: 'in_2', phone: '+61412345678', body: 'Sí' });
+      await until(async () => (await statusOf('in_1')) === 'recorded');
+      expect(await statusOf('in_1')).toBe('recorded');
+      expect((await db.query('SELECT 1 FROM leaves WHERE employee_id = $1', [employeeId])).rowCount).toBe(leavesBefore + 1);
+      await until(async () => sent.length === 2);
+      expect(sent[1].body).toMatch(/^Roster: registrado/);
+
+      // Strangers are kept for staff, without a reply.
+      await hook({ id: 'in_3', phone: '+61400000001', body: 'Who is this?' });
+      await until(async () => (await statusOf('in_3')) === 'unknown_sender');
+      expect(await statusOf('in_3')).toBe('unknown_sender');
+      expect(sent).toHaveLength(2);
+
+      const convos = await call('GET', '/api/sms/conversations', 'supervisor');
+      expect(convos.body.map((m: { id: string }) => m.id)).toEqual(expect.arrayContaining(['in_1', 'in_2', 'in_3', 'msg_out_1', 'msg_out_2']));
+      expect((await call('GET', '/api/sms/conversations', 'employee')).status).toBe(403);
+      expect((await call('POST', '/api/sms/send', 'supervisor', { phone: '+61400000001', body: 'This is the roster line' })).body).toEqual({ ok: true });
+      expect(sent[2]).toEqual({ to: '+61400000001', body: 'This is the roster line' });
+      expect((await call('POST', '/api/sms/send', 'supervisor', { phone: '+61499999999', body: 'hi' })).status).toBe(400);
     } finally {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();

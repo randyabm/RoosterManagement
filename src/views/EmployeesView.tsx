@@ -1,4 +1,4 @@
-import { GraduationCap, Pencil, Plus, Trash2 } from 'lucide-react';
+import { GraduationCap, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { WEEKDAY_LONG, fmtHours, mondayOf, todayISO } from '../domain/dates';
 import { CONTRACT_LABEL, CONTRACT_RANK, ordinaryWeek, shiftHours, weeklyMax, weeklyTarget } from '../domain/rules';
@@ -12,6 +12,9 @@ import { Badge, Button, ContractBadge, Empty, Field, Modal, PageHeader } from '.
 import { useData, useIndex, weekLoad } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { useCan } from '../store/auth';
+
+/** Lowercase without accents, so "jose" finds "José". */
+const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 const DEFAULT_HOURS: Record<ContractType, number> = { full_time: 38, part_time: 20, casual: 0 };
 
@@ -35,10 +38,13 @@ export function EmployeesView() {
   const idx = useIndex(data);
   const [editing, setEditing] = useState<Employee | null>(null);
   const [filter, setFilter] = useState<ContractType | 'all'>('all');
+  const [query, setQuery] = useState('');
+  const q = fold(query.trim());
   const pos = new Map(data.positions.map((p) => [p.id, p]));
   const today = todayISO();
   const list = data.employees
     .filter((e) => filter === 'all' || e.contractType === filter)
+    .filter((e) => !q || fold(e.name).includes(q) || fold(e.externalId ?? '').includes(q))
     .sort((a, b) => Number(b.active) - Number(a.active) || CONTRACT_RANK[a.contractType] - CONTRACT_RANK[b.contractType] || a.name.localeCompare(b.name));
 
   return (
@@ -57,7 +63,24 @@ export function EmployeesView() {
           </>
         }
       />
-      <div className="mb-3 flex gap-1">
+      <div className="mb-3 flex flex-wrap items-center gap-1">
+        <label className="relative mr-2">
+          <Search size={14} className="pointer-events-none absolute top-1/2 left-2 -translate-y-1/2 text-slate-400" />
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+            placeholder="Search employee"
+            className="w-56 text-sm"
+            style={{ paddingLeft: 26, paddingRight: query ? 26 : undefined }}
+          />
+          {query && (
+            <button onClick={() => setQuery('')} className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700" title="Clear">
+              <X size={14} />
+            </button>
+          )}
+        </label>
         {(['all', 'full_time', 'part_time', 'casual'] as const).map((f) => (
           <button
             key={f}
@@ -69,7 +92,7 @@ export function EmployeesView() {
         ))}
       </div>
       {list.length === 0 ? (
-        <Empty>No employees yet.</Empty>
+        <Empty>{q ? `No employees match "${query.trim()}".` : 'No employees yet.'}</Empty>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="w-full text-sm">

@@ -21,6 +21,7 @@ const app = await buildApp({
   cookieSecure: process.env.COOKIE_SECURE === 'true',
   sessionDays: Number(process.env.SESSION_DAYS ?? 14),
   logger: true,
+  smsPollSeconds: Number(process.env.SMSGW_POLL_SECONDS ?? 0),
 });
 
 const prod = process.env.NODE_ENV === 'production';

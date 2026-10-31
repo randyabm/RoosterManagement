@@ -1,4 +1,5 @@
 import cookie from '@fastify/cookie';
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { CommandError, applyCommand, type Command } from '../src/domain/commands';
 import { canRun, readsAllDocuments, seesEverything } from '../src/domain/permissions';
@@ -9,6 +10,7 @@ import { tx, type Db } from './db';
 import { bumpRevision, diffState, ensureMeta, isEmptyPatch, loadState, savePatch } from './repo';
 import { AiConfigError, activeAiConfig, aiConfigView, saveAiConfig } from './aiConfig';
 import { interpretAbsence, providerInfo, tryInterpret } from './interpret';
+import { pollSms, receiveSms, sendAndStore, type Incoming } from './inbox';
 import { notificationsFor } from './notify';
 import { PhoneError, checkCode, confirmVerification, maskPhone, normalizePhone, sendCode, sendSmsTo, startVerification } from './phone';
 import { saveSubscription, sendPush, vapidKeys } from './push';
@@ -20,6 +22,8 @@ export interface AppOptions {
   cookieSecure?: boolean;
   sessionDays?: number;
   logger?: boolean;
+  /** Fetch incoming SMS from the gateway this often, for when it can't reach our webhook (local development). */
+  smsPollSeconds?: number;
 }
 
 const COOKIE = 'sid';
@@ -107,6 +111,11 @@ export async function buildApp(opts: AppOptions) {
   const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
     req.user = (await userForToken(db, req.cookies[COOKIE])) ?? undefined;
     if (!req.user) return reply.code(401).send({ error: 'Not signed in' });
+  };
+  /** Staff who handle the day (not viewers: messages can be about people's health). */
+  const requireStaff = async (req: FastifyRequest, reply: FastifyReply) => {
+    await requireUser(req, reply);
+    if (req.user && !['admin', 'manager', 'supervisor'].includes(req.user.role)) return reply.code(403).send({ error: 'Staff only' });
   };
   const requireAdmin = async (req: FastifyRequest, reply: FastifyReply) => {
     await requireUser(req, reply);
@@ -489,6 +498,83 @@ export async function buildApp(opts: AppOptions) {
     const started = Date.now();
     const out = await tryInterpret(text, today, await activeAiConfig(db));
     return { ...out, text, ms: Date.now() - started };
+  });
+
+  // ---------- SMS from people (through the SMS gateway) ----------
+  const inbox = { db, run: (command: Command, user: User) => runCommand(command, user) };
+  const receive = (m: Incoming) =>
+    receiveSms(inbox, m)
+      .then((isNew) => isNew && hub.broadcast({ sms: true }))
+      .catch((e) => app.log.error(e, 'incoming SMS failed'));
+
+  /** The gateway posts here; the signature is an HMAC of the raw body, so this route keeps the body unparsed. */
+  await app.register(async (r) => {
+    r.removeContentTypeParser('application/json');
+    r.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+    r.post<{ Body: Buffer }>('/api/webhooks/sms', async (req, reply) => {
+      const secret = process.env.SMSGW_WEBHOOK_SECRET;
+      if (!secret) return reply.code(503).send({ error: 'SMS webhook is not configured' });
+      const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+      const expected = Buffer.from('sha256=' + createHmac('sha256', secret).update(raw).digest('hex'));
+      const given = Buffer.from(String(req.headers['x-smsgw-signature'] ?? ''));
+      if (given.length !== expected.length || !timingSafeEqual(given, expected)) return reply.code(401).send({ error: 'Invalid signature' });
+      let event: { event?: string; data?: Incoming & { direction?: string } };
+      try {
+        event = JSON.parse(raw.toString('utf8'));
+      } catch {
+        return reply.code(400).send({ error: 'Invalid JSON' });
+      }
+      // Answer fast; the gateway retries anything slower than 10 s.
+      if (event.event === 'sms.received' && event.data?.id && event.data.phone) void receive(event.data);
+      return { ok: true };
+    });
+  });
+
+  if (opts.smsPollSeconds && opts.smsPollSeconds > 0) {
+    const startedAt = new Date();
+    let busy = false;
+    const poll = setInterval(async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        if ((await pollSms(inbox, startedAt)) > 0) hub.broadcast({ sms: true });
+      } catch (e) {
+        app.log.warn(`SMS polling failed: ${(e as Error).message}`);
+      } finally {
+        busy = false;
+      }
+    }, opts.smsPollSeconds * 1000);
+    app.addHook('onClose', async () => clearInterval(poll));
+  }
+
+  /** Conversations from the last 30 days, oldest message first. */
+  app.get('/api/sms/conversations', { preHandler: requireStaff }, async () => {
+    return (
+      await db.query(
+        `SELECT m.id, m.direction, m.phone, m.body, m.created_at AS "createdAt", m.status, m.data, m.sent_by AS "sentBy",
+                u.name AS "userName", u.employee_id AS "employeeId"
+         FROM sms_messages m LEFT JOIN users u ON u.id = m.user_id
+         WHERE m.created_at > now() - interval '30 days' ORDER BY m.created_at LIMIT 1000`,
+      )
+    ).rows;
+  });
+
+  /** Staff reply to someone who texted in. */
+  app.post<{ Body: { phone: string; body: string } }>('/api/sms/send', { preHandler: requireStaff }, async (req, reply) => {
+    const phone = String(req.body?.phone ?? '');
+    const body = String(req.body?.body ?? '').trim();
+    if (!body) return reply.code(400).send({ error: 'Write a message' });
+    if (body.length > 1600) return reply.code(400).send({ error: 'Messages can be up to 1600 characters' });
+    const convo = (await db.query<{ user_id: string | null }>("SELECT user_id FROM sms_messages WHERE phone = $1 AND direction = 'in' ORDER BY created_at DESC LIMIT 1", [phone])).rows[0];
+    if (!convo) return reply.code(400).send({ error: 'You can only reply to people who texted in' });
+    try {
+      await sendAndStore(db, phone, body, { userId: convo.user_id, sentBy: req.user!.name });
+    } catch (e) {
+      app.log.error(e, 'SMS reply failed');
+      return reply.code(502).send({ error: `The SMS could not be sent: ${(e as Error).message}` });
+    }
+    hub.broadcast({ sms: true });
+    return { ok: true };
   });
 
   app.get('/api/events', { preHandler: requireUser }, async (req, reply) => {

@@ -49,5 +49,11 @@ export const smsGateway = {
     request<{ id: string; messageId: string; to: string; expiresAt: string }>('POST', '/v1/otp/send', { to, ...opts }),
   verifyOtp: (to: string, code: string) => request<OtpCheck>('POST', '/v1/otp/verify', { to, code }),
   send: (to: string, body: string, ttlSeconds?: number) => request<SmsMessage>('POST', '/v1/messages', { to, body, ttlSeconds }),
+  /** Messages people sent in since a time, newest first. */
+  inbox: (since?: Date) => {
+    const qs = new URLSearchParams({ direction: 'inbound', limit: '200' });
+    if (since) qs.set('since', since.toISOString());
+    return request<{ data: SmsMessage[] }>('GET', `/v1/messages?${qs}`);
+  },
   status: () => request<{ app: string; devicesOnline: number; queued: number }>('GET', '/v1/status'),
 };
