@@ -2,20 +2,10 @@ import { addDays } from './dates';
 import { isPublished } from './history';
 import { portalSettings } from './portal';
 import { sortShifts } from './rules';
-import type { AppData, ISODate, Settings } from './types';
+import { businessTimeZone, localNow } from './timezone';
+import type { AppData, ISODate } from './types';
 
-export const DEFAULT_TIME_ZONE = 'Australia/Sydney';
-export const businessTimeZone = (s: Settings) => s.timeZone || DEFAULT_TIME_ZONE;
-
-/** The date and time it is now where the business is. */
-export function localNow(now: Date, timeZone: string): { date: ISODate; time: string } {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-      .formatToParts(now)
-      .map((p) => [p.type, p.value]),
-  );
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
-}
+export { businessTimeZone, localNow } from './timezone';
 
 export interface Reminder {
   employeeId: string;

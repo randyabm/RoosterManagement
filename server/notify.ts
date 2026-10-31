@@ -31,7 +31,9 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
   const position = (x: Shift) => after.positions.find((p) => p.id === x.positionId)?.name ?? 'Shift';
   const where = (x: Shift) => `${position(x)} · ${fmtDay(x.date)} ${x.start}–${x.end}`;
   const shiftBefore = (id: string) => before.shifts.find((x) => x.id === id);
-  const staff = (message: PushMessage, kind: NotificationKind, link?: NotificationLink): Notification => ({ to: { roles: STAFF, except: user.id }, message, kind, link });
+  // People aren't told about what they did themselves, except as an employee: then their staff profiles hear about it too.
+  const notMe = user.role === 'employee' ? undefined : user.id;
+  const staff = (message: PushMessage, kind: NotificationKind, link?: NotificationLink): Notification => ({ to: { roles: STAFF, except: notMe }, message, kind, link });
 
   switch (command.type) {
     case 'reportSick': {
@@ -53,7 +55,7 @@ export function notificationsFor(command: Command, before: AppData, after: AppDa
       const emp = after.employees.find((e) => e.id === (user.role === 'employee' ? user.employeeId : command.employeeId));
       return [
         {
-          to: { roles: ['admin', 'manager'], except: user.id },
+          to: { roles: ['admin', 'manager'], except: notMe },
           message: {
             title: `${emp?.name ?? 'An employee'} changed their availability`,
             body: `${from <= todayISO() ? 'From today' : `From ${fmtDay(from)}`}: ${describeAvailability(command.availability)}`,

@@ -1,10 +1,14 @@
 import { addDays } from './dates';
+import { businessTimeZone, zonedToUtc } from './timezone';
 import type { AppData, Shift } from './types';
 
 /** Text values in iCalendar escape commas, semicolons, backslashes and newlines. */
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => `\\${c}`).replace(/\n/g, '\\n');
-/** Local ("floating") date-time, so the event shows at the same clock time on the phone. */
-const stamp = (date: string, time: string) => `${date.replace(/-/g, '')}T${time.replace(':', '')}00`;
+/**
+ * Shift times are the business's wall clock: they go out in UTC, worked out with the business time zone.
+ * (Times without a zone are read as UTC by Google Calendar subscriptions, which moved shifts by hours.)
+ */
+const stamp = (date: string, time: string, timeZone: string) => zonedToUtc(date, time, timeZone).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
 /** Lines longer than 75 bytes continue on the next line after a space (RFC 5545). */
 function fold(line: string): string {
   const out: string[] = [];
@@ -39,6 +43,7 @@ export function shiftTitle(data: AppData, s: Shift): { title: string; details: s
  */
 export function shiftsCalendar(data: AppData, shifts: Shift[], name = `${data.settings.businessName} shifts`): string {
   const business = data.settings.businessName;
+  const tz = businessTimeZone(data.settings);
   const now = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const lines = [
     'BEGIN:VCALENDAR',
@@ -47,6 +52,7 @@ export function shiftsCalendar(data: AppData, shifts: Shift[], name = `${data.se
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     `X-WR-CALNAME:${esc(name)}`,
+    `X-WR-TIMEZONE:${tz}`,
     // Subscribed calendars check again every hour (where the app allows it).
     'REFRESH-INTERVAL;VALUE=DURATION:PT1H',
     'X-PUBLISHED-TTL:PT1H',
@@ -57,8 +63,8 @@ export function shiftsCalendar(data: AppData, shifts: Shift[], name = `${data.se
       'BEGIN:VEVENT',
       `UID:${s.id}@roster-manager`,
       `DTSTAMP:${now}`,
-      `DTSTART:${stamp(s.date, s.start)}`,
-      `DTEND:${stamp(endDate(s), s.end)}`,
+      `DTSTART:${stamp(s.date, s.start, tz)}`,
+      `DTEND:${stamp(endDate(s), s.end, tz)}`,
       `SUMMARY:${esc(title)}`,
       ...(details ? [`DESCRIPTION:${esc(details)}`] : []),
       `LOCATION:${esc(business)}`,

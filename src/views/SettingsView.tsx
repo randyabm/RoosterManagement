@@ -4,7 +4,7 @@ import { api } from '../api';
 import { weekdayOf } from '../domain/dates';
 import { portalSettings, type PortalSettings } from '../domain/portal';
 import { ISSUE_LABEL, type IssueKind } from '../domain/issues';
-import { businessTimeZone } from '../domain/reminders';
+import { businessTimeZone } from '../domain/timezone';
 import { CONTRACT_LABEL } from '../domain/rules';
 import type { AppData, ContractRule, ContractType } from '../domain/types';
 import { Button, Field, LazyInput, PageHeader } from '../components/ui';
