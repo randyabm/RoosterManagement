@@ -3,7 +3,10 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RosterIndex, isOk } from '../src/domain/rules';
-import type { Employee, Shift } from '../src/domain/types';
+import { addDays, todayISO } from '../src/domain/dates';
+import { isPublished, periodEnd, periodOf } from '../src/domain/history';
+import { portalWindowStart } from '../src/domain/portal';
+import type { AppData, Employee, Shift } from '../src/domain/types';
 import { buildApp } from './app';
 import { createPool, migrate, type Db } from './db';
 
@@ -147,7 +150,8 @@ describe.skipIf(!url)('API', () => {
     expect(mine.employees.map((e: { id: string }) => e.id)).toEqual([me]);
     expect(mine.shifts.length).toBeGreaterThan(0);
     expect(mine.shifts.every((x: { employeeId: string }) => x.employeeId === me)).toBe(true);
-    expect(mine.versions).toEqual([]);
+    // Which periods are published, never anyone's shifts.
+    expect(mine.versions.every((v: { shifts: unknown[] }) => v.shifts.length === 0)).toBe(true);
     expect((await command('employee', { type: 'addNote', date: '2026-11-05', text: 'x' })).status).toBe(403);
 
     // Upload a certificate, then report two days sick with it.
@@ -160,8 +164,9 @@ describe.skipIf(!url)('API', () => {
     const leave = r.body.patch.upserts.leaves[0];
     expect(leave).toMatchObject({ employeeId: me, type: 'personal', start: '2026-11-05', end: '2026-11-06', certificateRequired: true, reportedBy: 'Emp' });
     expect(leave.attachments[0]).toMatchObject({ id: up.body.id, name: 'certificate.pdf', type: 'application/pdf', uploadedBy: 'Emp' });
-    // The released shifts are no longer theirs, so the patch removes them from the employee's view.
-    expect(r.body.patch.deletes.shifts.length).toBe(r.body.result.vacated.length);
+    // The released shifts are no longer theirs, so the patch removes those they could see from their view.
+    const seen = new Set(mine.shifts.map((x: { id: string }) => x.id));
+    expect([...(r.body.patch.deletes.shifts ?? [])].sort()).toEqual(r.body.result.vacated.filter((id: string) => seen.has(id)).sort());
     expect(r.body.result.vacated.length).toBeGreaterThan(0);
 
     const doc = await app.inject({ method: 'GET', url: `/api/attachments/${up.body.id}`, cookies: { sid: sid.employee } });
@@ -457,6 +462,39 @@ describe.skipIf(!url)('API', () => {
     expect(escalate.status).toBe(403);
     expect(escalate.body.error).toMatch(/email and password/);
     expect((await call('GET', '/api/auth/me', 'miaPhone')).body.user.role).toBe('employee');
+  });
+
+  it('gives employees their published periods from the window admins chose, and older ones on request', async () => {
+    const full = (await call('GET', '/api/state', 'admin')).body.data as AppData;
+    const me = (await call('GET', '/api/auth/me', 'employee')).body.user.employeeId as string;
+    const expected = (d: AppData) => {
+      const from = portalWindowStart(d, todayISO());
+      return d.shifts.filter((s) => s.employeeId === me && s.date >= from && isPublished(d, s.date)).map((s) => s.id).sort();
+    };
+    const mine = async () => ((await call('GET', '/api/state', 'employee')).body.data as AppData).shifts.filter((s) => s.employeeId === me).map((s) => s.id).sort();
+    expect(await mine()).toEqual(expected(full));
+    const view = (await call('GET', '/api/state', 'employee')).body.data as AppData;
+    expect(view.versions.every((v) => v.shifts.length === 0)).toBe(true);
+
+    // A shift in an unpublished period stays hidden until admins show drafts.
+    const unpublished = addDays(periodOf(full, todayISO()), full.settings.periodDays * 6);
+    const pos = full.positions[0].id;
+    const added = await command('admin', { type: 'addShift', shift: { date: unpublished, start: '09:00', end: '13:00', positionId: pos, employeeId: me } });
+    expect(added.status).toBe(200);
+    const draft = (added.body.patch.upserts.shifts as Shift[]).find((s) => s.date === unpublished)!.id;
+    expect(await mine()).not.toContain(draft);
+    await command('admin', { type: 'setSettings', patch: { portal: { showDrafts: true } } });
+    expect(await mine()).toContain(draft);
+
+    // Older periods come from /api/me/shifts, only their own and only while admins allow it.
+    const old = addDays(portalWindowStart(full, todayISO()), -full.settings.periodDays);
+    const r = await call('GET', `/api/me/shifts?period=${old}`, 'employee');
+    expect(r.status).toBe(200);
+    expect(r.body.shifts.every((s: Shift) => s.employeeId === me && s.date >= old && s.date <= periodEnd(full, old))).toBe(true);
+    expect((await call('GET', '/api/me/shifts?period=yesterday', 'employee')).status).toBe(400);
+    await command('admin', { type: 'setSettings', patch: { portal: { allowOlder: false } } });
+    expect((await call('GET', `/api/me/shifts?period=${old}`, 'employee')).status).toBe(403);
+    await command('admin', { type: 'setSettings', patch: { portal: {} } });
   });
 
   it('locks sign-in after repeated wrong passwords', async () => {

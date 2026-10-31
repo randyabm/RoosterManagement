@@ -2,6 +2,7 @@ import { Download, RotateCcw, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { weekdayOf } from '../domain/dates';
+import { portalSettings, type PortalSettings } from '../domain/portal';
 import { CONTRACT_LABEL } from '../domain/rules';
 import type { AppData, ContractRule, ContractType } from '../domain/types';
 import { Button, Field, LazyInput, PageHeader } from '../components/ui';
@@ -151,6 +152,8 @@ export function SettingsView() {
         </div>
       </section>
 
+      <PortalSection />
+
       </fieldset>
       )}
 
@@ -207,5 +210,52 @@ function AiStatus() {
     <p className="mt-3 text-xs text-slate-500">
       Free-text sick messages are read by: <b className="text-slate-700">{label}</b>. An admin can change this in Settings.
     </p>
+  );
+}
+
+/** What employees see in their portal. */
+function PortalSection() {
+  const settings = useData().settings;
+  const p = portalSettings(settings);
+  const set = (patch: Partial<PortalSettings>) => void useStore.getState().setSettings({ portal: { ...p, ...patch } });
+  const toggle = (key: keyof PortalSettings, label: string, hint?: string) => (
+    <label className="flex items-start gap-2 text-sm text-slate-700">
+      <input type="checkbox" className="mt-0.5" checked={!!p[key]} onChange={(e) => set({ [key]: e.target.checked })} />
+      <span>
+        {label}
+        {hint && <span className="block text-xs text-slate-500">{hint}</span>}
+      </span>
+    </label>
+  );
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-5">
+      <h2 className="mb-1 text-sm font-semibold text-slate-900">Employee portal</h2>
+      <p className="mb-4 text-xs text-slate-500">What employees see when they sign in. Applies to everyone.</p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {toggle('hoursCard', 'Hours of the period', 'A card with their assigned hours for the period')}
+        {toggle('compareContract', 'Compare with contracted hours', 'e.g. 44h of 48h; casuals see their maximum')}
+        <Field label="Show hours as">
+          <select value={p.hoursFormat} onChange={(e) => set({ hoursFormat: e.target.value as PortalSettings['hoursFormat'] })}>
+            <option value="hours">Hours</option>
+            <option value="percent">Percent</option>
+            <option value="both">Both</option>
+          </select>
+        </Field>
+        {toggle('weekBreakdown', 'Hours per week', 'Week by week inside the period')}
+        {toggle('nextShift', 'Next shift', 'Their next shift at the top')}
+        {toggle('calendar', 'Add to calendar', 'Download shifts as a calendar file (.ics)')}
+        <Field label="Past periods shown" hint="Sent with their roster">
+          <select value={p.pastPeriods} onChange={(e) => set({ pastPeriods: Number(e.target.value) })}>
+            {[0, 1, 2, 3, 4].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </Field>
+        {toggle('allowOlder', 'Let them load older periods', 'Fetched from the server when they ask')}
+        {toggle('showDrafts', 'Show periods not published yet', 'They may still change')}
+      </div>
+    </section>
   );
 }

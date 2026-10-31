@@ -1,40 +1,32 @@
 import { CalendarClock, CalendarPlus, FileText, LogOut, MessageSquareText, Repeat2, Sparkles, Thermometer, X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { addDays, diffDays, fmtDay, fmtHours, fmtShort, mondayOf, todayISO } from '../domain/dates';
+import { addDays, diffDays, fmtDay, fmtHours, todayISO } from '../domain/dates';
 import { LEAVE_INFO, leaveBlocksShift, shiftHours, sortShifts } from '../domain/rules';
 import type { Leave, Shift } from '../domain/types';
 import { api } from '../api';
 import { LeaveDocuments } from '../components/LeaveDocuments';
 import { NotificationsCard } from '../components/NotificationsCard';
 import { PhoneCard } from '../components/PhoneCard';
-import { Badge, Button, Empty, Field, Modal } from '../components/ui';
+import { Button, Empty, Field, Modal } from '../components/ui';
 import { DOCUMENT_ACCEPT, fmtSize, uploadDocuments } from '../lib/documents';
 import { profilesOf, useAuth, type User } from '../store/auth';
 import { useData } from '../store/hooks';
 import { useStore } from '../store/useStore';
 import { shiftCode } from './roster/SheetGrid';
-import { holidayOn } from './roster/shared';
 import { AccountSection } from './UsersSection';
+import { MyShifts } from './portal/MyShifts';
 
 /** What an employee account sees: their own shifts and leave, and a way to report sick. */
 export function EmployeePortal({ user }: { user: User }) {
   const data = useData();
   const today = todayISO();
   const me = data.employees.find((e) => e.id === user.employeeId);
-  const [range, setRange] = useState<14 | 28>(14);
-  const [showPast, setShowPast] = useState(false);
   const [reporting, setReporting] = useState<Prefill | null>(null);
   const [done, setDone] = useState<string | null>(null);
-  const pos = new Map(data.positions.map((p) => [p.id, p]));
 
-  const from = showPast ? addDays(today, -7) : today;
-  const to = addDays(today, range - 1);
-  const mine = data.shifts.filter((s) => s.employeeId === user.employeeId);
-  const shifts = sortShifts(mine.filter((s) => s.date >= from && s.date <= to));
   const offers = sortShifts(
     data.shifts.filter((s) => !s.employeeId && s.date >= today && s.offer?.to.includes(user.employeeId ?? '') && !s.offer.declined?.includes(user.employeeId ?? '')),
   );
-  const weeks = [...new Set(shifts.map((s) => mondayOf(s.date)))];
   const leaves = [...data.leaves].filter((l) => l.end >= addDays(today, -60)).sort((a, b) => b.start.localeCompare(a.start));
   const pending = leaves.filter((l) => l.certificateRequired && !l.attachments?.length);
 
@@ -87,65 +79,7 @@ export function EmployeePortal({ user }: { user: User }) {
               <Thermometer size={18} /> Report sick
             </Button>
 
-            <section>
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <h2 className="flex-1 text-sm font-semibold text-slate-900">My shifts</h2>
-                <label className="flex items-center gap-1.5 text-xs text-slate-600">
-                  <input type="checkbox" checked={showPast} onChange={(e) => setShowPast(e.target.checked)} /> Last week
-                </label>
-                <select value={range} onChange={(e) => setRange(Number(e.target.value) as 14 | 28)} className="text-xs">
-                  <option value={14}>Next 2 weeks</option>
-                  <option value={28}>Next 4 weeks</option>
-                </select>
-              </div>
-              {!shifts.length ? (
-                <Empty>No shifts rostered in these days.</Empty>
-              ) : (
-                <div className="space-y-3">
-                  {weeks.map((w) => {
-                    const list = shifts.filter((s) => mondayOf(s.date) === w);
-                    return (
-                      <div key={w} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                        <div className="flex justify-between bg-slate-50 px-4 py-1.5 text-xs font-semibold text-slate-500">
-                          <span>Week of {fmtShort(w)}</span>
-                          <span>
-                            {list.filter((s) => !s.training).length} shifts · {fmtHours(list.reduce((a, s) => a + shiftHours(s), 0))}
-                          </span>
-                        </div>
-                        {list.map((s) => {
-                          const p = pos.get(s.positionId);
-                          const holiday = holidayOn(data, s.date);
-                          return (
-                            <div key={s.id} className={`flex items-center gap-3 border-t border-slate-100 px-4 py-2.5 ${s.date < today ? 'opacity-50' : ''}`}>
-                              <div className="w-20 shrink-0">
-                                <div className={`text-sm font-semibold ${s.date === today ? 'text-blue-700' : 'text-slate-900'}`}>{fmtDay(s.date).split(' ')[0]}</div>
-                                <div className="text-xs text-slate-500">{fmtShort(s.date)}</div>
-                              </div>
-                              <span className="h-8 w-1 shrink-0 rounded-full" style={{ background: p?.color ?? '#64748b' }} />
-                              <div className="min-w-0 flex-1">
-                                <div className="text-sm font-medium text-slate-900">
-                                  {s.start}–{s.end} <span className="font-normal text-slate-500">· {fmtHours(shiftHours(s))}</span>
-                                </div>
-                                <div className="truncate text-xs text-slate-500">
-                                  {p?.name} · {shiftCode(s, p)}
-                                  {s.breakMinutes ? ` · ${s.breakMinutes} min break` : ''}
-                                  {s.training ? ' · training' : ''}
-                                  {s.note ? ` · ${s.note}` : ''}
-                                </div>
-                              </div>
-                              <div className="flex shrink-0 flex-col items-end gap-1">
-                                {s.date === today && <Badge color="blue">Today</Badge>}
-                                {holiday && <Badge color="amber">{holiday.name.length > 18 ? 'Public holiday' : holiday.name}</Badge>}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            <MyShifts data={data} me={me} />
 
             <section>
               <h2 className="mb-2 text-sm font-semibold text-slate-900">My leave</h2>

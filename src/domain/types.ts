@@ -1,3 +1,5 @@
+import type { PortalSettings } from './portal';
+
 export type ContractType = 'full_time' | 'part_time' | 'casual';
 
 /** 0 = Monday … 6 = Sunday (Australian rosters start on Monday). */
@@ -204,6 +206,8 @@ export interface Settings {
   /** Sick leave of this many days or more needs a medical certificate (0 = never required). */
   sickCertificateDays: number;
   contractRules: Record<ContractType, ContractRule>;
+  /** What employees see in their portal (defaults when missing). */
+  portal?: Partial<PortalSettings>;
 }
 
 export type IncidentType =

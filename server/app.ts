@@ -4,6 +4,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { CommandError, applyCommand, type Command } from '../src/domain/commands';
 import { canRun, profilesFor, readsAllDocuments, seesEverything } from '../src/domain/permissions';
 import type { AppData, AttachmentRef } from '../src/domain/types';
+import { periodEnd, periodOf } from '../src/domain/history';
+import { portalSettings } from '../src/domain/portal';
 import { uid } from '../src/domain/uid';
 import { ROLES, USER_COLUMNS, asProfile, createSession, hashPassword, newToken, userForToken, verifyPassword, type Role, type User } from './auth';
 import { tx, type Db } from './db';
@@ -15,7 +17,7 @@ import { notificationsFor } from './notify';
 import { PhoneError, checkCode, confirmVerification, maskPhone, normalizePhone, sendCode, sendSmsTo, startVerification } from './phone';
 import { saveSubscription, sendPush, vapidKeys } from './push';
 import { LoginGuard, clientIp, isTrustedDevice, securityHeaders, trustDevice } from './security';
-import { visibleTo } from './visibility';
+import { shownToEmployee, visibleTo } from './visibility';
 
 export interface AppOptions {
   db: Db;
@@ -389,6 +391,24 @@ export async function buildApp(opts: AppOptions) {
     try {
       const { revision, data } = await loadState(c);
       return { revision, data: viewFor(req.user!, data) };
+    } finally {
+      c.release();
+    }
+  });
+
+  /** An employee's own shifts in an older period than their roster carries, when admins allow it. */
+  app.get<{ Querystring: { period?: string } }>('/api/me/shifts', { preHandler: requireUser }, async (req, reply) => {
+    const user = req.user!;
+    if (!user.employeeId) return reply.code(403).send({ error: 'Your account is not linked to an employee' });
+    const period = String(req.query.period ?? '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(period)) return reply.code(400).send({ error: 'Give the period as YYYY-MM-DD' });
+    const c = await db.connect();
+    try {
+      const { data } = await loadState(c);
+      if (!portalSettings(data.settings).allowOlder) return reply.code(403).send({ error: 'Older periods are not available' });
+      const start = periodOf(data, period);
+      const end = periodEnd(data, start);
+      return { shifts: data.shifts.filter((s) => s.employeeId === user.employeeId && s.date >= start && s.date <= end && shownToEmployee(data, s)) };
     } finally {
       c.release();
     }
